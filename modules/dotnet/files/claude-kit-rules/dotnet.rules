@@ -1,0 +1,4 @@
+# binary<TAB>ERE<TAB>message (first match wins; rule skipped when binary is missing)
+dotnet-test	^dotnet[[:space:]]+test( |$)	Use 'dotnet-test' wrapper (failures only, preserves exit code).
+dotnet-build	^dotnet[[:space:]]+build( |$)	Use 'dotnet-build' wrapper (errors/warnings only).
+dotnet-migration	^dotnet[[:space:]]+ef( |$)	Use 'dotnet-migration' wrapper.
