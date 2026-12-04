@@ -1,2 +1,76 @@
 # claude-kit
-A curated, modular Claude Code setup for macOS: one-command install with backup, merge and undo.
+
+A curated Claude Code setup for macOS: working habits in `CLAUDE.md`, a rate-limit statusline, the caveman + ponytail plugins, guard hooks, token-saving command wrappers, and opt-in memory, search and web tools. One command installs it, your current config is backed up first, and one command undoes it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash
+```
+
+Read the script before you pipe it to bash. You get a module menu, a backup, then the install. Non-interactive:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash -s -- --yes --modules rtk,memory
+```
+
+| Flag | Effect |
+|---|---|
+| `--modules a,b` | Add modules (core and enforcers are on by default) |
+| `--without a,b` | Leave modules out, e.g. `--without enforcers` |
+| `--yes` | No menu or prompts; missing tools are reported, not installed |
+| `--dry-run` | Print every change, write nothing |
+
+## Modules
+
+| Module | Default | What it adds | Needs |
+|---|---|---|---|
+| core | always | `CLAUDE.md` habits (TDD, risk tiers, action gate, git rules), statusline with 5h/7d usage bars, caveman + ponytail plugins, notify/lint/task hooks, skills (session handoff, scope interview, build-product, worktree merge, old-coder), `/ctx` | jq |
+| enforcers | on | Denies raw commands that have an installed wrapper, commit/push on main, and Claude attribution in commits/PRs. Asks before Opus or a 4th+ subagent. Sets `includeCoAuthoredBy: false` | jq |
+| rtk | off | [rtk](https://github.com/rtk-ai/rtk) output filter hook + `git-log`, `git-diff`, `find-files`, `env-safe` | rtk |
+| pnpm | off | `pnpm-build/lint/test`, `tsc-check` wrappers | |
+| dotnet | off | `dotnet-build/test/migration` wrappers | |
+| memory | off | Local semantic memory (SQLite + Ollama): relevant notes injected per prompt, decisions extracted at turn end | ollama, python3 |
+| semble | off | semble MCP code search | uv |
+| wigolo | off | wigolo MCP web search/fetch | node |
+| firecrawl-local | off | firecrawl MCP pointed at a self-hosted Firecrawl on `localhost:3002` (run its docker stack yourself) | node, docker |
+| chrome-devtools | off | chrome-devtools-mcp plugin | |
+| plugins-extra | off | commit-commands, feature-dev, TypeScript + C# LSPs, firecrawl, cloudflare plugins | |
+| dotfiles-autocommit | off | Auto-commits edits under `~/.claude` if it is a git repo (uses your git identity) | git |
+
+Missing tools: the installer offers `brew install`. If you say no, it skips the modules that need those tools and tells you why.
+
+## What changes on your machine
+
+- `~/.claude-kit`: the kit itself (a git clone).
+- `~/.claude/hooks`, `skills`, `commands`, `claude-kit-rules`: symlinks into the kit. A file already at a target path is moved to the backup.
+- `~/.local/bin`: wrapper symlinks. Add `~/.local/bin` to your PATH if the summary asks you to.
+- `~/.claude/settings.json`: **merged, never replaced**. Your values win. Kit hooks are added next to yours and deduplicated, so a re-run adds nothing twice. Your statusLine is kept if you have one.
+- `~/.claude/CLAUDE.md`: generated (kit rules + installed module notes) and ends with `@CLAUDE.local.md`. Your previous `CLAUDE.md` moves to `CLAUDE.local.md`, which imports it, so nothing is lost. Put your own rules there: the installer never overwrites it.
+- MCP servers are added at user scope via `claude mcp add` (stored in `~/.claude.json`, removed again by uninstall). Plugins and marketplaces the kit lists are installed via `claude plugin install`; uninstall disables them, the downloaded plugin cache under `~/.claude/plugins` stays. The memory module pulls two Ollama models, which also stay.
+- Not touched: history, projects, sessions, memory databases, credentials, `.env` files, model/effort/output-style settings.
+
+## Update, backup, undo
+
+- Update: re-run the one-liner. It pulls the kit, keeps your module choices, and makes a new backup only if something would change.
+- Every run that changes something saves `~/.claude-backups/<timestamp>/` first and prints the path.
+- Undo: `~/.claude-kit/uninstall.sh`. It restores every path the kit touched to its pre-install state. Kit-managed files you edited since installing are copied to `~/.claude-backups/<timestamp>-uninstall/` first. To drop one module: uninstall, then install without it.
+
+## Suggested settings (not forced)
+
+`/model`, effort level and output style are personal, so the kit leaves them alone. The habits in `CLAUDE.md` assume a strong model at high effort.
+
+## Develop
+
+```bash
+docker build -t claude-kit-test -f tests/Dockerfile tests
+docker run --rm -v "$PWD":/src:ro claude-kit-test          # scenarios, each in a throwaway HOME
+docker run --rm -v "$PWD":/src:ro claude-kit-test mutate   # proves the tests catch regressions
+ln -s ../../scripts/pre-commit .git/hooks/pre-commit        # gitleaks + personal-string check
+```
+
+The tests run in a container, so your real `~/.claude` is never touched. CI runs shellcheck, gitleaks over the full history, the personal-string check (private patterns come from the `LEAK_PATTERNS` secret) and the scenarios on `macos-latest`.
+
+Module layout: `modules/<name>/` holds `module.conf` (about, default, deps, MCP), `settings.json` (fragment to merge), `CLAUDE.md` (snippet), `files/<dir>/*` (symlinked into `~/.claude/<dir>/`), and `bin/*.sh` (symlinked into `~/.local/bin`). Enforcer rules are data: `files/claude-kit-rules/<name>.rules`, one `binary<TAB>regex<TAB>message` per line, and a rule fires only when its wrapper is installed.
+
+## License
+
+MIT

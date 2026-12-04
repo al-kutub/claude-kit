@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Install: ln -s ../../scripts/pre-commit .git/hooks/pre-commit
+# Blocks commits containing secrets or personal strings (private patterns: ~/.config/claude-kit/leak-patterns).
+set -e
+root=$(git rev-parse --show-toplevel)
+gitleaks protect --staged --redact
+"$root/scripts/leak-grep.sh" "$root"
