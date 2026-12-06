@@ -6,7 +6,7 @@ A curated Claude Code setup for macOS: working habits in `CLAUDE.md`, a rate-lim
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash
 ```
 
-Read the script before you pipe it to bash. You get a module menu, a backup, then the install. Non-interactive:
+Read the script before you pipe it to bash. In a terminal it asks before it acts: one question per optional module (Enter takes the default), a summary of your selection to confirm (say no to answer again), the exact list of planned changes, and a final "Apply these changes?" (Enter = yes). Say no and nothing is written to `~/.claude` (a Homebrew install you accept for a missing tool happens first and stays). Your files are backed up before anything changes. Non-interactive (no prompts, no confirmation):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash -s -- --yes --modules rtk,memory
