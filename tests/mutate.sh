@@ -16,6 +16,8 @@ mut no-backup-mv install.sh 'then mv "$t" "$BK/$rel";' 'then rm -rf "$t";'
 mut no-local-md install.sh 'plan write "$LOCAL_MD" "$STAGE/CLAUDE.local.md"
 elif' ':
 elif'
+mut no-apply-confirm install.sh 'ask "Apply these changes?" y ||' 'ask "Apply these changes?" y || true ||'
+mut no-selection-confirm install.sh 'ask "Continue with these modules?" y && break' 'break'
 mut dry-run-writes install.sh 'if [ $DRY = 1 ]; then' 'if false; then'
 mut no-invalid-check install.sh 'if [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then' 'if false; then'
 mut uninstall-no-restore uninstall.sh 'then run cp -pPR "$b/$rel" "$p"' 'then :'

@@ -63,34 +63,46 @@ if [ -n "$PREV" ]; then SEL="$PREV"
 else SEL=""; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && SEL="$SEL $m"; done
 fi
 SEL="$SEL $WANT"
+missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; command -v "$b" >/dev/null || out="$out $b"; done; printf '%s' "${out# }"; }
+choose() { # CHOSEN from SEL; previously installed modules stay (removing one = uninstall + reinstall)
+  local m; for m in $PREV; do in_list "$m" "$SEL" || SEL="$SEL $m"; done
+  CHOSEN=""; for m in $ORDER; do in_list "$m" "$SEL" && ! { in_list "$m" "$WITHOUT" && [ "$m" != core ]; } && CHOSEN="$CHOSEN $m"; done
+  return 0
+}
 if [ -z "$WANT" ] && [ $YES = 0 ] && have_tty; then
+  TOTAL=0; for m in $ORDER; do [ "$m" = core ] || TOTAL=$((TOTAL + 1)); done
+  say ""; say "claude-kit setup: $TOTAL optional modules, one question each. Enter accepts the default shown in capitals."
+  say "core (CLAUDE.md habits, statusline, hooks, skills) is always installed."
   while :; do
-    i=0; printf '\nModules ([x] = will install):\n' >"$TTY"
-    for m in $ORDER; do i=$((i + 1)); x=" "; in_list "$m" "$SEL" && x=x; printf '  %2d [%s] %-20s %s\n' $i "$x" "$m" "$(conf "$m" ABOUT)" >"$TTY"; done
-    printf 'Numbers to toggle (e.g. "3 6"), Enter to continue: ' >"$TTY"; read -r picks <"$TTY" || picks=""
-    [ -z "$picks" ] && break
-    for p in $picks; do
-      i=0; for m in $ORDER; do i=$((i + 1)); [ "$p" = "$i" ] || continue
-        [ "$m" = core ] && continue
-        if in_list "$m" "$SEL"; then SEL=$(printf ' %s ' "$SEL" | sed "s/ $m / /"); else SEL="$SEL $m"; fi
-      done
+    n=0
+    for m in $ORDER; do
+      [ "$m" = core ] && continue; n=$((n + 1))
+      say ""; say "[$n/$TOTAL] $m"; say "    $(conf "$m" ABOUT)"
+      x=$(missing_for "$m"); [ -n "$x" ] && say "    needs: $x (not installed; you can install it with Homebrew next)"
+      if in_list "$m" "$WITHOUT"; then say "    skipped (--without)"; continue; fi
+      if in_list "$m" "$PREV"; then say "    already installed, kept"; continue; fi
+      d=n; in_list "$m" "$SEL" && d=y
+      if ask "    Install $m?" $d; then in_list "$m" "$SEL" || SEL="$SEL $m"
+      else SEL=$(printf ' %s ' "$SEL" | sed "s/ $m / /"); fi
     done
+    choose; say ""; say "You selected:"
+    for m in $CHOSEN; do x=$(missing_for "$m"); say "  + $m$([ -n "$x" ] && printf '  (needs %s, not installed)' "$x")"; done
+    ask "Continue with these modules?" y && break
+    say "Starting over (your last answers are the new defaults)."
   done
 fi
-for m in $PREV; do in_list "$m" "$SEL" || SEL="$SEL $m"; done  # removing a module = uninstall + reinstall
-CHOSEN=""; for m in $ORDER; do in_list "$m" "$SEL" && ! { in_list "$m" "$WITHOUT" && [ "$m" != core ]; } && CHOSEN="$CHOSEN $m"; done
+choose
 
 # ---- prerequisites ----
-missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; command -v "$b" >/dev/null || out="$out $b"; done; printf '%s' "${out# }"; }
 formula() { local d; for d in $(conf "$1" DEPS); do [ "${d%%:*}" = "$2" ] && { printf '%s' "${d#*:}"; return; }; done; }
 MISS="" FORMULAS=""
 for m in $CHOSEN; do for b in $(missing_for "$m"); do in_list "$b" "$MISS" || { MISS="$MISS $b"; FORMULAS="$FORMULAS $(formula "$m" "$b")"; }; done; done
 if [ -n "$MISS" ]; then
   if ! command -v brew >/dev/null; then
     warn "Missing:$MISS. Homebrew not found: install it from https://brew.sh, then: brew install$FORMULAS"
-  elif [ $DRY = 0 ] && [ $YES = 0 ] && ask "Missing:$MISS. Install with Homebrew now?"; then
+  elif [ $DRY = 0 ] && [ $YES = 0 ] && ask "Missing:$MISS. Run now: brew install$FORMULAS (before the final confirmation) ?" y; then
     # shellcheck disable=SC2086
-    brew install $FORMULAS || warn "brew install failed"
+    if brew install $FORMULAS; then BREWED=" Homebrew packages installed above were kept:$FORMULAS."; else warn "brew install failed"; fi
   else
     echo "Missing:$MISS. To add them later: brew install$FORMULAS"
   fi
@@ -160,17 +172,36 @@ if cmp -s "$STAGE/CLAUDE.md" "$CMD_MD" 2>/dev/null; then managed "$CMD_MD" || ec
 else plan write "$CMD_MD" "$STAGE/CLAUDE.md"; fi
 [ -s "$ADOPT" ] && NOTE_ADOPT="No install record found for some kit files; they are now tracked (uninstall removes them, their pre-install state is unknown)."
 
-# ---- dry run ----
-if [ $DRY = 1 ]; then
-  [ -s "$PLAN" ] || echo "Nothing to change."
+# ---- review ----
+cli_on() { [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; }
+show_plan() { # $1 = prefix for each line; remaining args = settings fragments
+  local pre="$1"; shift
   while IFS="$TAB" read -r k t s; do
     if [ "$k" = link ]; then x="link $t -> $s"; else x="write $t"; fi
     { [ -e "$t" ] || [ -L "$t" ]; } && x="$x (current file backed up first)"
-    echo "[dry-run] would $x"
+    echo "${pre}would $x"
   done <"$PLAN"
-  for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] && echo "[dry-run] would add MCP server $n (user scope)"; done
+  for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] && echo "${pre}would add MCP server $n (user scope)"; done
+  if cli_on; then
+    jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r q; do echo "${pre}would install plugin $q (if missing)"; done
+    for m in $MODS; do q=$(conf "$m" POST); [ -n "$q" ] && echo "${pre}would run setup: $q"; done
+  fi
   printf 'Modules: %s\n' "${MODS# }"; [ -n "$SKIPPED" ] && printf 'Skipped:\n%b' "$SKIPPED"
+  return 0
+}
+if [ $DRY = 1 ]; then
+  [ -s "$PLAN" ] || echo "Nothing to change."
+  show_plan "[dry-run] " "$@"
   exit 0
+fi
+# Interactive runs see the full plan and must approve it; --yes or no terminal skips this.
+if [ $YES = 0 ] && have_tty; then
+  PLANTXT=$(show_plan "  " "$@")
+  if [ -s "$PLAN" ] || printf '%s\n' "$PLANTXT" | awk '/would /{f=1} END{exit !f}'; then
+    say ""; say "Planned changes (your current files are backed up first, undo: $KIT/uninstall.sh):"
+    say "$PLANTXT"
+    ask "Apply these changes?" y || { echo "Cancelled. Nothing changed in ~/.claude.${BREWED:-}"; exit 0; }
+  fi
 fi
 
 # ---- apply ----

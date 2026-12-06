@@ -13,7 +13,7 @@ bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
 check() { if eval "$1"; then ok; else bad "$2"; fi; }
 
 new_home() { HOME=$(mktemp -d); export HOME; }
-install() { "$KIT/install.sh" "$@" >"$HOME/.out" 2>&1; }
+install() { perl -e 'alarm 60; exec @ARGV' "$KIT/install.sh" "$@" >"$HOME/.out" 2>&1; }
 uninstall() { "$KIT/uninstall.sh" "$@" >"$HOME/.out" 2>&1; }
 # Tree fingerprint of HOME, ignoring backups and test scratch files.
 tree_hash() {
@@ -245,9 +245,64 @@ t_leak_grep() {
   check '! LEAK_PATTERNS_FILE="$HOME/pat" "$KIT/scripts/leak-grep.sh" "$HOME/r" >/dev/null 2>&1' "private pattern caught"
 }
 
+# Interactive runs: answers come from a file read line by line (CLAUDE_KIT_TTY), prompts go to a log.
+ia() { printf '%b' "$1" >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"; CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install; }
+
+E11='\n\n\n\n\n\n\n\n\n\n\n'  # accept all 11 optional-module defaults
+
+t_confirm_apply() {
+  ia "${E11}y\ny\n"; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ -L "$HOME/.claude/hooks/git-guard.sh" ]' "defaults installed: core + enforcers"
+  check '[ ! -e "$HOME/.local/bin/pnpm-build" ]' "non-default module not installed"
+  check 'grep -q "Planned changes" "$HOME/.pre-tty" && grep -q "Apply these changes" "$HOME/.pre-tty"' "plan shown, apply asked"
+  check 'grep -q "\[1/11\] enforcers" "$HOME/.pre-tty" && grep -q "\[2/11\] rtk" "$HOME/.pre-tty" && grep -q "You selected" "$HOME/.pre-tty"' "one question per module, then summary"
+}
+
+t_confirm_decline_apply() {
+  H0=$(tree_hash)
+  ia "${E11}y\nn\n"; check '[ $? = 0 ]' "exit 0"
+  check '[ "$(tree_hash)" = "$H0" ]' "nothing written"
+  check '[ ! -e "$HOME/.claude-backups" ] && grep -q "Cancelled" "$HOME/.out"' "no backup, cancelled"
+}
+
+t_confirm_back_to_menu() {
+  ia "${E11}n\n\n\ny\n\n\n\n\n\n\n\n\ny\ny\n"; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check '[ -L "$HOME/.local/bin/pnpm-build" ]' "answer changed on second pass is applied"
+  check '[ "$(grep -c "^\[1/11\]" "$HOME/.pre-tty")" = 2 ]' "questions asked again after declining"
+}
+
+t_confirm_junk_reprompts() {
+  ia "maybe\n${E11}y\ny\n"; check '[ $? = 0 ]' "exit 0"
+  check 'grep -q "Please answer y or n" "$HOME/.pre-tty" && [ -L "$HOME/.claude/hooks/statusline.sh" ]' "junk re-asked, then accepted"
+}
+
+t_confirm_eof_cancels() {
+  H0=$(tree_hash)
+  ia "${E11}y\n"; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out at the apply prompt: cancelled, nothing written"
+  ia '\n\n'; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out mid-questions: cancelled, no loop"
+}
+
+t_confirm_cli_actions_asked() { # plugin/MCP/setup calls are part of the plan, even when no file changes
+  mkdir -p "$HOME/bin"; printf '#!/bin/sh\necho "$@" >>"%s/claude.log"\n' "$HOME" >"$HOME/bin/claude"; chmod +x "$HOME/bin/claude"
+  OLDP=$PATH; PATH="$HOME/bin:$PATH"; export CLAUDE_KIT_SKIP_CLI=
+  install --yes; check 'awk "/plugin install/{f=1} END{exit !f}" "$HOME/claude.log"' "first run installs plugins via the CLI"
+  : >"$HOME/claude.log"
+  ia "${E11#??}y\nn\n"  # enforcers is already installed, so 10 questions
+  check '[ ! -s "$HOME/claude.log" ]' "declined: the claude CLI was not called"
+  check 'grep -q "would install plugin" "$HOME/.pre-tty" && grep -q "Cancelled" "$HOME/.out"' "plugin step listed and asked even with no file changes"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_confirm_without_skips_question() {
+  : >"$HOME/.pre-tty"; printf '\n\n\n\n\n\n\n\n\n\ny\ny\n' >"$HOME/.pre-ans"
+  CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install --without enforcers
+  check 'grep -q "skipped (--without)" "$HOME/.pre-tty" && ! grep -q "Install enforcers?" "$HOME/.pre-tty"' "--without module is not asked"
+}
+
 for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_existing uninstall_fresh \
   uninstall_after_user_edit invalid_settings no_tty_defaults without_enforcers missing_dep_skips_module \
-  unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse stop_recursion_guard leak_grep; do
+  unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse stop_recursion_guard leak_grep \
+  confirm_apply confirm_decline_apply confirm_back_to_menu confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_skips_question; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
