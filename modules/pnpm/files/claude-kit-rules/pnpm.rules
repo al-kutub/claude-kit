@@ -1,0 +1,10 @@
+# binary<TAB>ERE<TAB>message (first match wins; rule skipped when binary is missing)
+pnpm-test	^pnpm[[:space:]]+test( |$)	Use 'pnpm-test' wrapper (failing files + summary only).
+pnpm-lint	^pnpm[[:space:]]+lint( |$)	Use 'pnpm-lint' wrapper (files with problems + summary).
+pnpm-build	^pnpm[[:space:]]+build( |$)	Use 'pnpm-build' wrapper.
+pnpm-build	^next[[:space:]]+build( |$)	Use 'pnpm-build' wrapper (auto-detects Next.js).
+pnpm-build	^npm[[:space:]]+run[[:space:]]+build	Use 'pnpm-build --npm' wrapper.
+pnpm-lint	^npm[[:space:]]+run[[:space:]]+lint	Use 'pnpm-lint --npm' wrapper.
+pnpm-test	^npm[[:space:]]+test( |$)	Use 'pnpm-test --npm' wrapper.
+tsc-check	^(npx[[:space:]]+)?tsc( .*)?--noEmit	Use 'tsc-check' wrapper.
+pnpm-lint	^(npx[[:space:]]+)?eslint( |$)	Use 'pnpm-lint' wrapper.

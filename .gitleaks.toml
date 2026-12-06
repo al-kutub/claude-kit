@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+# Prose in this skill trips generic-api-key (no secret there). Scoped to that rule + file only.
+[[allowlists]]
+description = "skill prose false positive"
+targetRules = ["generic-api-key"]
+paths = ['''modules/core/files/skills/1_build_product_0/SKILL\.md''']

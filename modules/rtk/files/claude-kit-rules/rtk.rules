@@ -1,0 +1,6 @@
+# binary<TAB>ERE<TAB>message (first match wins; rule skipped when binary is missing)
+git-log	^git[[:space:]]+log( |$)	Use 'git-log' wrapper (--oneline, capped at 100 lines).
+git-diff	^git[[:space:]]+diff( |$)	Use 'git-diff' wrapper (prepends --stat, truncates at 300 lines).
+rtk	^git( |$)	Use 'rtk git ...': raw git output bypasses rtk's token filter.
+find-files	^find( |$)	Use 'find-files' wrapper (skips .git/node_modules/dist/bin/obj) or the Glob tool.
+rtk	^(ls|curl|gh|docker|npx|npm|vitest|jest|wc|diff)( |$)	Use 'rtk <command>': raw output bypasses rtk's token filter.
