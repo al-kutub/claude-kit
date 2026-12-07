@@ -1,0 +1,33 @@
+name: real-install
+# Proves the checklist installs software for real on a Mac with no Homebrew.
+# Hosted runners cannot run Docker's VM, so the Firecrawl stack itself is not started here.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [install.sh, "modules/**", .github/workflows/real-install.yml]
+jobs:
+  fresh-homebrew:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: remove Homebrew
+        run: |
+          NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
+          rm -f "$HOME/.zprofile"
+          ! test -x /opt/homebrew/bin/brew
+      - name: install semble and firecrawl-local through the checklist
+        run: |
+          printf '6 8\n\ny\n' > "$RUNNER_TEMP/answers"
+          env PATH=/usr/bin:/bin:/usr/sbin:/sbin CLAUDE_KIT_TTY="$RUNNER_TEMP/answers" CLAUDE_KIT_TTY_OUT=/dev/stdout \
+            DOCKER_WAIT=30 /bin/bash ./install.sh
+      - name: a new login shell finds everything
+        run: |
+          env -i HOME="$HOME" /bin/zsh -lc 'brew --version && uv --version && node --version && docker --version'
+          test -d /Applications/Docker.app
+      - name: second run installs nothing
+        run: |
+          printf '\ny\n' > "$RUNNER_TEMP/answers"
+          env -i HOME="$HOME" CLAUDE_KIT_TTY="$RUNNER_TEMP/answers" CLAUDE_KIT_TTY_OUT=/dev/stdout DOCKER_WAIT=30 \
+            /bin/zsh -lc './install.sh' | tee out
+          ! grep -q "^Installing " out

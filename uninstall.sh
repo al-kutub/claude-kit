@@ -24,6 +24,16 @@ fi
 ASIDE="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)-uninstall/at-uninstall"
 run() { if [ $DRY = 1 ]; then echo "[dry-run] would $*"; else "$@"; fi; }
 
+# Stop what a module started (each module.conf says how).
+if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
+  for m in $(manifest_lines module | cut -f2); do
+    # shellcheck disable=SC1090
+    u=$([ -f "$KIT/modules/$m/module.conf" ] && . "$KIT/modules/$m/module.conf" && printf '%s' "${UNDO:-}")
+    [ -z "$u" ] && continue
+    if [ $DRY = 1 ]; then echo "[dry-run] would stop $m"; else eval "$u" || die "could not stop $m (see above). Nothing was uninstalled; fix it and re-run."; fi
+  done
+fi
+
 if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; then
   manifest_lines mcp | cut -f2 | while IFS= read -r n; do
     run claude mcp remove -s user "$n" >/dev/null 2>&1 || warn "could not remove MCP server $n"

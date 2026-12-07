@@ -12,6 +12,11 @@ SRC="${BASH_SOURCE[0]:-}"
 if [ -z "$SRC" ] || [ ! -f "$SRC" ] || [ ! -d "$(dirname "$SRC")/modules" ]; then
   KIT_DIR="${KIT_DIR:-$HOME/.claude-kit}"
   case " $* " in *" --dry-run "*) [ -d "$KIT_DIR/.git" ] || KIT_DIR="$(mktemp -d)/claude-kit" ;; esac
+  # macOS ships a git stub that only works once the Command Line Tools are installed.
+  if [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
+    case " $* " in *" --dry-run "*) ;; *) xcode-select --install 2>/dev/null ;; esac
+    echo "error: Apple's Command Line Tools are needed. Finish the install window that opened, then re-run." >&2; exit 1
+  fi
   command -v git >/dev/null || { echo "error: git is required (run: xcode-select --install)" >&2; exit 1; }
   if [ -e "$KIT_DIR" ] && [ ! -d "$KIT_DIR/.git" ]; then
     echo "error: $KIT_DIR exists but is not a claude-kit clone. Move it aside and re-run. Nothing changed." >&2; exit 1
@@ -80,6 +85,8 @@ brew_path() {
   return 0
 }
 brew_path
+# Docker Desktop installed by hand but never opened has no docker command on PATH yet.
+command -v docker >/dev/null || { d=${CLAUDE_KIT_DOCKER_BIN-/Applications/Docker.app/Contents/Resources/bin}; [ -x "$d/docker" ] && PATH="$PATH:$d"; }
 formula() { local d; for d in $(conf "$1" DEPS); do [ "${d%%:*}" = "$2" ] && { printf '%s' "${d#*:}"; return; }; done; }
 needed() { # NEEDED = missing tools of the chosen modules, as tool:formula
   local m b; NEEDED=""
@@ -163,9 +170,12 @@ if [ -n "$NEEDED" ] && [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
     fi
     command -v brew >/dev/null || continue
     say "Installing $f..."
-    if brew install "$f" </dev/null; then
+    # Casks may ask for a password: give brew the terminal.
+    if brew install "$f" <"$TTY"; then
       BREWED="${BREWED:- Homebrew packages installed above were kept:} $f"
-      [ "$f" = docker-desktop ] && { open -a Docker || warn "open Docker Desktop once to finish its setup"; }
+      # In the background: on first launch `open` blocks until a system dialog is answered.
+      [ "$f" = docker-desktop ] && { open -a Docker >/dev/null 2>&1 & }
+      brew_path
     else
       warn "brew install $f failed"
       [ "$f" = docker-desktop ] && warn "if Docker.app is already installed, open it once so the docker command appears, then re-run"
