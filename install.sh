@@ -14,7 +14,7 @@ if [ -z "$SRC" ] || [ ! -f "$SRC" ] || [ ! -d "$(dirname "$SRC")/modules" ]; the
   case " $* " in *" --dry-run "*) [ -d "$KIT_DIR/.git" ] || KIT_DIR="$(mktemp -d)/claude-kit" ;; esac
   # macOS ships a git stub that only works once the Command Line Tools are installed.
   if [ "$(uname)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
-    xcode-select --install 2>/dev/null
+    case " $* " in *" --dry-run "*) ;; *) xcode-select --install 2>/dev/null ;; esac
     echo "error: Apple's Command Line Tools are needed. Finish the install window that opened, then re-run." >&2; exit 1
   fi
   command -v git >/dev/null || { echo "error: git is required (run: xcode-select --install)" >&2; exit 1; }

@@ -7,7 +7,7 @@ KIT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
 PASS=0 FAIL=0 FAILED=""
 export CLAUDE_KIT_SKIP_CLI=1 CLAUDE_KIT_TTY=/nonexistent/tty
-export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false CLAUDE_KIT_DOCKER_BIN=/nonexistent
+export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false CLAUDE_KIT_DOCKER_BIN=/nonexistent DOCKER_SETTLE=1
 
 ok()   { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
@@ -519,6 +519,34 @@ t_blocking_open_does_not_hang_install() {
   PATH=$OLDP
 }
 
+t_uninstall_keeps_record_when_stack_cannot_stop() {
+  sandbox; fake_claude; fake_stack; fake npx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
+  DOCKER_WAIT=3 FIRECRAWL_WAIT=3 install --yes --modules firecrawl-local
+  rm "$HOME/daemon"; fake open 'exit 0'
+  DOCKER_WAIT=3 uninstall --yes; check '[ $? != 0 ] && [ -e "$HOME/.claude/claude-kit-manifest" ]' "fails and keeps the install record"
+  fake open 'touch "$HOME/daemon"'
+  DOCKER_WAIT=6 uninstall --yes; check '[ $? = 0 ] && [ ! -e "$HOME/stack" ]' "starts Docker, stops the stack: $(tail -4 "$HOME/.out")"
+  check 'grep -q "down -v" "$HOME/docker.log"' "no volumes left behind"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_firecrawl_edges() {
+  sandbox; fake_stack; fake open 'touch "$HOME/daemon" "$HOME/stack"'
+  fcsetup; check '[ $? = 0 ] && ! grep -q " up " "$HOME/docker.log"' "own stack that returns with Docker is used, none started"
+  rm "$HOME/stack"; touch "$HOME/nostart"
+  fake curl 'case "$*" in *v2/scrape*) sleep 4 ;; *) exit 7 ;; esac'
+  S=$SECONDS; fcsetup; check '[ $((SECONDS - S)) -lt 15 ]' "slow scrapes still respect the deadline"
+  rm "$HOME/bin/docker"; S=$SECONDS
+  PATH="$HOME/bin:/usr/bin:/bin" DOCKER_WAIT=60 bash "$KIT/modules/firecrawl-local/setup.sh" >"$HOME/.out" 2>&1
+  check '[ $? != 0 ] && [ $((SECONDS - S)) -lt 10 ] && grep -q "not installed" "$HOME/.out"' "no Docker: fail at once"
+  PATH=$OLDP
+}
+
+t_images_all_pinned() {
+  F="$KIT/modules/firecrawl-local/docker-compose.yaml"
+  check '[ "$(grep -c "image:" "$F")" = "$(grep -c "image:.*@sha256:" "$F")" ]' "every image pinned by digest"
+}
+
 t_manual_docker_app_counts() {
   sandbox; fake_brew; fake npx 'exit 0'; mkdir -p "$HOME/app"; printf '#!/bin/sh\nexit 0\n' >"$HOME/app/docker"; chmod +x "$HOME/app/docker"
   CLAUDE_KIT_DOCKER_BIN="$HOME/app" ia '8\n\ny\n'; check '[ $? = 0 ] && [ ! -e "$HOME/brew.log" ]' "an installed Docker.app is not reinstalled"
@@ -542,7 +570,8 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   confirm_apply confirm_decline_apply confirm_toggle confirm_quit confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_locked \
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup \
-  firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install; do
+  firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"

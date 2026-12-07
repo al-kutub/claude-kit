@@ -46,7 +46,7 @@ Missing tools: each gets its own row in the checklist. Untick one (or use `--yes
 - `~/.claude/settings.json`: **merged, never replaced**. Your values win. Kit hooks are added next to yours and deduplicated, so a re-run adds nothing twice. Your statusLine is kept if you have one.
 - `~/.claude/CLAUDE.md`: generated (kit rules + installed module notes) and ends with `@CLAUDE.local.md`. Your previous `CLAUDE.md` moves to `CLAUDE.local.md`, which imports it, so nothing is lost. Put your own rules there: the installer never overwrites it.
 - MCP servers are added at user scope via `claude mcp add` (stored in `~/.claude.json`, removed again by uninstall). Plugins and marketplaces the kit lists are installed via `claude plugin install`; uninstall disables them, the downloaded plugin cache under `~/.claude/plugins` stays. The memory module pulls two Ollama models, which also stay; if Ollama was stopped, it is started as a login service (`brew services stop ollama` to undo).
-- firecrawl-local runs containers (`claude-kit-firecrawl`); uninstall stops them, the downloaded images stay. If something Firecrawl already answers on port 3002, the kit uses it and starts nothing.
+- firecrawl-local runs containers (`claude-kit-firecrawl`); uninstall stops and removes them and their volumes (starting Docker if needed), the downloaded images stay. If something Firecrawl already answers on port 3002, the kit uses it and starts nothing.
 - Software installed from the checklist stays after uninstall. If the installer installs Homebrew, it adds its `shellenv` line to `~/.zprofile`.
 - Not touched: history, projects, sessions, memory databases, credentials, `.env` files, model/effort/output-style settings.
 
