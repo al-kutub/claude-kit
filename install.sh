@@ -173,7 +173,8 @@ if [ -n "$NEEDED" ] && [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
     # Casks may ask for a password: give brew the terminal.
     if brew install "$f" <"$TTY"; then
       BREWED="${BREWED:- Homebrew packages installed above were kept:} $f"
-      [ "$f" = docker-desktop ] && { open -a Docker || warn "open Docker Desktop once to finish its setup"; }
+      # In the background: on first launch `open` blocks until a system dialog is answered.
+      [ "$f" = docker-desktop ] && { open -a Docker >/dev/null 2>&1 & }
       brew_path
     else
       warn "brew install $f failed"

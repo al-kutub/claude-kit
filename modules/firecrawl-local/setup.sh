@@ -7,28 +7,29 @@ URL=http://127.0.0.1:3002
 APP_BIN=${CLAUDE_KIT_DOCKER_BIN-/Applications/Docker.app/Contents/Resources/bin}
 command -v docker >/dev/null || PATH="$PATH:$APP_BIN"
 die() { echo "error: $*" >&2; exit 1; }
+# A half-started engine can block docker forever, so every probe has a time limit.
+docker_up() { perl -e 'alarm shift; exec @ARGV' "${DOCKER_PROBE:-15}" docker info "$@" 2>/dev/null; }
 is_firecrawl() { curl -fsS -m 5 "$URL/" 2>/dev/null | grep -q '"Firecrawl API"'; }
 
 case "${1:-}" in
   --check) is_firecrawl; exit ;;
-  --down) docker info >/dev/null 2>&1 || { echo "Docker is not running; start it, then: docker compose -p claude-kit-firecrawl down"; exit 1; }
+  --down) docker_up >/dev/null || { echo "Docker is not running; start it, then: docker compose -p claude-kit-firecrawl down"; exit 1; }
           exec docker compose -f "$FILE" down ;;
 esac
 
 is_firecrawl && { echo "Firecrawl already running on $URL."; exit 0; }
 curl -s -m 5 -o /dev/null "$URL/" && die "port 3002 is used by something that is not Firecrawl. Stop it, then re-run."
 
-if ! docker info >/dev/null 2>&1; then
+if ! docker_up >/dev/null; then
   echo "Starting Docker. On first launch, accept the agreement in the Docker Desktop window."
-  open -a Docker >/dev/null 2>&1 || true
-  i=0
-  until docker info >/dev/null 2>&1; do
-    i=$((i + 3))
-    [ "$i" -ge "${DOCKER_WAIT:-600}" ] && die "Docker did not start. Open Docker Desktop, finish its setup, then re-run."
+  open -a Docker >/dev/null 2>&1 &
+  end=$((SECONDS + ${DOCKER_WAIT:-600}))
+  until docker_up >/dev/null; do
+    [ "$SECONDS" -ge "$end" ] && die "Docker did not start. Open Docker Desktop, finish its setup, then re-run."
     sleep 3
   done
 fi
-mem=$(docker info --format '{{.MemTotal}}' 2>/dev/null)
+mem=$(docker_up --format '{{.MemTotal}}')
 case "$mem" in *[!0-9]* | "") ;; *) [ "$mem" -lt 5500000000 ] && echo "warning: Docker has under 6 GB of memory; raise it in Docker Desktop > Settings > Resources if scrapes fail." ;; esac
 
 echo "Starting Firecrawl (the first run downloads several GB)..."
