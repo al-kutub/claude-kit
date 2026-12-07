@@ -13,6 +13,12 @@
         "source": "github",
         "repo": "cloudflare/skills"
       }
+    },
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
     }
   }
 }

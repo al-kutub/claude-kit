@@ -6,7 +6,7 @@ A curated Claude Code setup for macOS: working habits in `CLAUDE.md`, a rate-lim
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash
 ```
 
-Read the script before you pipe it to bash. In a terminal it asks before it acts: one question per optional module (Enter takes the default), a summary of your selection to confirm (say no to answer again), the exact list of planned changes, and a final "Apply these changes?" (Enter = yes). Say no and nothing is written to `~/.claude` (a Homebrew install you accept for a missing tool happens first and stays). Your files are backed up before anything changes. Non-interactive (no prompts, no confirmation):
+Read the script before you pipe it to bash. In a terminal it first shows a checklist: `[*]` marks what will be installed, including any missing software your selection needs (Homebrew itself, jq, Node, Ollama, Docker Desktop, and so on). Type row numbers to tick or untick, then Enter. Next it lists the exact planned changes and asks "Apply these changes?" (Enter = yes). Say no and nothing is written to `~/.claude` (software ticked in the checklist is installed before that question and stays). Your files are backed up before anything changes. Re-running is safe: it only does what is still missing. Non-interactive (no prompts, no confirmation):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash -s -- --yes --modules rtk,memory
@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | plugins-extra | off | commit-commands, feature-dev, TypeScript + C# LSPs, firecrawl, cloudflare plugins | |
 | dotfiles-autocommit | off | Auto-commits edits under `~/.claude` if it is a git repo (uses your git identity) | git |
 
-Missing tools: the installer offers `brew install`. If you say no, it skips the modules that need those tools and tells you why.
+Missing tools: each gets its own row in the checklist. Untick one (or use `--yes`, which never installs software) and the modules needing it are skipped, with the reason.
 
 ## What changes on your machine
 

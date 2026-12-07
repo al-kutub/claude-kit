@@ -50,11 +50,7 @@ for m in $WANT $WITHOUT; do in_list "$m" "$ORDER" || die "unknown module: $m (se
 
 bold "claude-kit installer. Backing up your current setup first."
 [ "$(uname)" = Darwin ] || warn "claude-kit targets macOS; continuing anyway."
-command -v jq >/dev/null || die "jq is required. Install Homebrew (https://brew.sh) then: brew install jq"
 SETTINGS="$CLAUDE_DIR/settings.json"
-if [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then
-  die "$SETTINGS is not valid JSON. Fix it first; nothing was changed."
-fi
 
 # ---- choose modules ----
 PREV=$(manifest_lines module | cut -f2 | tr '\n' ' ')
@@ -69,49 +65,109 @@ choose() { # CHOSEN from SEL; previously installed modules stay (removing one = 
   CHOSEN=""; for m in $ORDER; do in_list "$m" "$SEL" && ! { in_list "$m" "$WITHOUT" && [ "$m" != core ]; } && CHOSEN="$CHOSEN $m"; done
   return 0
 }
-if [ -z "$WANT" ] && [ $YES = 0 ] && have_tty; then
-  TOTAL=0; for m in $ORDER; do [ "$m" = core ] || TOTAL=$((TOTAL + 1)); done
-  say ""; say "claude-kit setup: $TOTAL optional modules, one question each. Enter accepts the default shown in capitals."
-  say "core (CLAUDE.md habits, statusline, hooks, skills) is always installed."
+INTERACTIVE=0; [ $YES = 0 ] && have_tty && INTERACTIVE=1
+
+# Homebrew installed but not on PATH yet (fresh install): appended, so the user's PATH still wins.
+brew_path() {
+  local d; command -v brew >/dev/null && return 0
+  for d in ${CLAUDE_KIT_BREW_DIRS-/opt/homebrew/bin /usr/local/bin}; do [ -x "$d/brew" ] && PATH="$PATH:$d"; done
+  return 0
+}
+brew_path
+formula() { local d; for d in $(conf "$1" DEPS); do [ "${d%%:*}" = "$2" ] && { printf '%s' "${d#*:}"; return; }; done; }
+needed() { # NEEDED = missing tools of the chosen modules, as tool:formula
+  local m b; NEEDED=""
+  for m in $CHOSEN; do for b in $(missing_for "$m"); do
+    case " $NEEDED " in *" $b:"*) ;; *) NEEDED="$NEEDED $b:$(formula "$m" "$b")" ;; esac
+  done; done
+  if [ -n "$NEEDED" ] && ! command -v brew >/dev/null; then NEEDED=" brew:homebrew$NEEDED"; fi
+}
+
+OFF="" # tools the user unticked
+toggle() { # toggle <word> <list>
+  if in_list "$1" "$2"; then printf ' %s ' "$2" | sed "s| $1 | |"; else printf '%s %s' "$2" "$1"; fi
+}
+row() { # row <ticked 0|1> <number> <text>
+  local x=" "; [ "$1" = 1 ] && x="*"; say "  [$x] $(printf '%2s' "$2"). $3"
+}
+menu() {
+  local n m d b rows note on tok pick
   while :; do
-    n=0
+    choose; needed; rows="" n=0
+    say ""; say "claude-kit setup. [*] = will be installed. core (CLAUDE.md habits, statusline, hooks, skills) is always installed."
+    say "Modules:"
     for m in $ORDER; do
-      [ "$m" = core ] && continue; n=$((n + 1))
-      say ""; say "[$n/$TOTAL] $m"; say "    $(conf "$m" ABOUT)"
-      x=$(missing_for "$m"); [ -n "$x" ] && say "    needs: $x (not installed; you can install it with Homebrew next)"
-      if in_list "$m" "$WITHOUT"; then say "    skipped (--without)"; continue; fi
-      if in_list "$m" "$PREV"; then say "    already installed, kept"; continue; fi
-      d=n; in_list "$m" "$SEL" && d=y
-      if ask "    Install $m?" $d; then in_list "$m" "$SEL" || SEL="$SEL $m"
-      else SEL=$(printf ' %s ' "$SEL" | sed "s/ $m / /"); fi
+      [ "$m" = core ] && continue; n=$((n + 1)); rows="$rows m:$m"; note="" on=0
+      in_list "$m" "$CHOSEN" && on=1
+      if in_list "$m" "$WITHOUT"; then note=" (--without)"; elif in_list "$m" "$PREV"; then note=" (installed)"; fi
+      row $on $n "$m$note - $(conf "$m" ABOUT)"
     done
-    choose; say ""; say "You selected:"
-    for m in $CHOSEN; do x=$(missing_for "$m"); say "  + $m$([ -n "$x" ] && printf '  (needs %s, not installed)' "$x")"; done
-    ask "Continue with these modules?" y && break
-    say "Starting over (your last answers are the new defaults)."
+    [ -n "$NEEDED" ] && say "Software your selection needs:"
+    for d in $NEEDED; do
+      b=${d%%:*}; n=$((n + 1)); rows="$rows d:$b"; on=1; in_list "$b" "$OFF" && on=0
+      if [ "$b" = brew ]; then row $on $n "Homebrew - installs the tools below (may ask for your password)"
+      else row $on $n "$b - brew install ${d#*:}"; fi
+    done
+    tty_read "Type numbers to tick/untick, Enter to continue, q to quit: " || { say "Input ended. Cancelled, nothing changed."; exit 0; }
+    [ -z "$REPLY" ] && return 0
+    case "$REPLY" in q|Q) echo "Cancelled. Nothing changed."; exit 0 ;; esac
+    set -f
+    for tok in $(printf '%s' "$REPLY" | tr ',' ' '); do
+      # shellcheck disable=SC2086
+      # shellcheck disable=SC2086
+      pick=$(printf '%s\n' $rows | awk -v n="$tok" 'n ~ /^[0-9]+$/ && NR == n + 0')
+      case "$pick" in
+        m:*) m=${pick#m:}
+          if in_list "$m" "$WITHOUT" || in_list "$m" "$PREV"; then say "$m is fixed (installed already, or --without)."
+          else SEL=$(toggle "$m" "$SEL"); fi ;;
+        d:*) OFF=$(toggle "${pick#d:}" "$OFF") ;;
+        *) say "'$tok' is not a row number." ;;
+      esac
+    done
+    set +f
   done
-fi
+}
+choose
+[ $INTERACTIVE = 1 ] && menu
 choose
 
 # ---- prerequisites ----
-formula() { local d; for d in $(conf "$1" DEPS); do [ "${d%%:*}" = "$2" ] && { printf '%s' "${d#*:}"; return; }; done; }
-MISS="" FORMULAS=""
-for m in $CHOSEN; do for b in $(missing_for "$m"); do in_list "$b" "$MISS" || { MISS="$MISS $b"; FORMULAS="$FORMULAS $(formula "$m" "$b")"; }; done; done
-if [ -n "$MISS" ]; then
-  if ! command -v brew >/dev/null; then
-    warn "Missing:$MISS. Homebrew not found: install it from https://brew.sh, then: brew install$FORMULAS"
-  elif [ $DRY = 0 ] && [ $YES = 0 ] && ask "Missing:$MISS. Run now: brew install$FORMULAS (before the final confirmation) ?" y; then
-    # shellcheck disable=SC2086
-    if brew install $FORMULAS; then BREWED=" Homebrew packages installed above were kept:$FORMULAS."; else warn "brew install failed"; fi
-  else
-    echo "Missing:$MISS. To add them later: brew install$FORMULAS"
-  fi
+needed
+if [ -n "$NEEDED" ] && [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
+  for d in $NEEDED; do
+    b=${d%%:*} f=${d#*:}
+    in_list "$b" "$OFF" && continue
+    if [ "$b" = brew ]; then
+      say "Installing Homebrew..."
+      # The official installer is interactive: give it the terminal, not this script's pipe.
+      # shellcheck disable=SC2016
+      # shellcheck disable=SC2016
+      HB=${CLAUDE_KIT_BREW_INSTALL-'/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'}
+      eval "$HB" <"$TTY" || warn "Homebrew install failed. See https://brew.sh, then re-run."
+      brew_path
+      continue
+    fi
+    command -v brew >/dev/null || continue
+    say "Installing $f..."
+    if brew install "$f" </dev/null; then
+      BREWED="${BREWED:- Homebrew packages installed above were kept:} $f"
+      [ "$f" = docker-desktop ] && { open -a Docker || warn "open Docker Desktop once to finish its setup"; }
+    else warn "brew install $f failed"; fi
+  done
+  hash -r
 fi
 MODS="" SKIPPED=""
 for m in $CHOSEN; do
-  x=$(missing_for "$m"); if [ -n "$x" ]; then SKIPPED="$SKIPPED  $m (needs $x)\n"; else MODS="$MODS $m"; fi
+  x=$(missing_for "$m")
+  if [ -z "$x" ]; then MODS="$MODS $m"
+  elif in_list "$m" "$PREV"; then MODS="$MODS $m"; warn "$m is installed but $x is missing: brew install $(for b in $x; do formula "$m" "$b"; printf ' '; done)"
+  else SKIPPED="$SKIPPED  $m (needs $x)\n"; fi
 done
+command -v jq >/dev/null || die "jq is required. Install Homebrew (https://brew.sh) then: brew install jq"
 in_list core "$MODS" || die "core needs: $(missing_for core)"
+if [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then
+  die "$SETTINGS is not valid JSON. Fix it first; nothing was changed."
+fi
 
 # ---- plan (nothing written yet) ----
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
@@ -181,10 +237,16 @@ show_plan() { # $1 = prefix for each line; remaining args = settings fragments
     { [ -e "$t" ] || [ -L "$t" ]; } && x="$x (current file backed up first)"
     echo "${pre}would $x"
   done <"$PLAN"
-  for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] && echo "${pre}would add MCP server $n (user scope)"; done
   if cli_on; then
-    jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r q; do echo "${pre}would install plugin $q (if missing)"; done
-    for m in $MODS; do q=$(conf "$m" POST); [ -n "$q" ] && echo "${pre}would run setup: $q"; done
+    for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
+      claude mcp get "$n" </dev/null >/dev/null 2>&1 || echo "${pre}would add MCP server $n (user scope)"; done
+    have_p=$(claude plugin list --json </dev/null 2>/dev/null | jq -r '.[].id' 2>/dev/null) || have_p=""
+    jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r q; do
+      printf '%s\n' "$have_p" | grep -qxF "$q" || echo "${pre}would install plugin $q"; done
+  fi
+  if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
+    for m in $MODS; do q=$(conf "$m" POST); [ -n "$q" ] || continue
+      c=$(conf "$m" POST_CHECK); { [ -n "$c" ] && eval "$c" >/dev/null 2>&1; } || echo "${pre}would run setup: $m"; done
   fi
   printf 'Modules: %s\n' "${MODS# }"; [ -n "$SKIPPED" ] && printf 'Skipped:\n%b' "$SKIPPED"
   return 0
@@ -246,22 +308,37 @@ while IFS="$TAB" read -r k t s; do
 done <"$PLAN"
 
 # MCP servers + plugins go through the claude CLI (best effort: a failure skips that item only)
+failed() { # failed <what> <command> <output>
+  warn "$1"
+  printf '%s\n' "$3" | tail -5 | sed 's/^/    /' >&2
+  printf '    retry: %s\n' "$2" >&2
+}
+# These failures are expected and handled: they must not fire the "Install stopped" trap.
+trap - ERR
 MCPS=""
-if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; then
+if cli_on; then
   for m in $MODS; do
     n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
-    if claude mcp get "$n" >/dev/null 2>&1; then :
-    elif eval "claude mcp add -s user $(conf "$m" MCP_ADD)" >/dev/null 2>&1; then MCPS="$MCPS $n"
-    else warn "could not add MCP server $n"; fi
+    claude mcp get "$n" </dev/null >/dev/null 2>&1 && continue
+    c="claude mcp add -s user $(conf "$m" MCP_ADD)"
+    if out=$(eval "$c" </dev/null 2>&1); then MCPS="$MCPS $n"; else failed "could not add MCP server $n" "$c" "$out"; fi
   done
   jq -r '.extraKnownMarketplaces // {} | to_entries[] | .value.source.repo // .value.source.url // empty' "$@" | while read -r r; do
-    claude plugin marketplace add "$r" >/dev/null 2>&1 || true; done
+    out=$(claude plugin marketplace add "$r" </dev/null 2>&1) || failed "could not add plugin marketplace $r" "claude plugin marketplace add $r" "$out"; done
   jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r p; do
-    claude plugin install "$p" >/dev/null 2>&1 || warn "could not install plugin $p (marketplace unreachable?)"; done
-  for m in $MODS; do p=$(conf "$m" POST); [ -n "$p" ] && { eval "$p" >/dev/null 2>&1 || warn "$m setup step failed: $p"; }; done
+    out=$(claude plugin install "$p" </dev/null 2>&1) || failed "could not install plugin $p" "claude plugin install $p" "$out"; done
 elif [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
   warn "claude CLI not found: plugins install on next Claude Code start; MCP servers skipped. Re-run after installing Claude Code."
 fi
+# Module setup steps need no claude CLI. Output streams: downloads are slow and errors must be visible.
+if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
+  for m in $MODS; do p=$(conf "$m" POST); [ -n "$p" ] || continue
+    c=$(conf "$m" POST_CHECK); [ -n "$c" ] && eval "$c" >/dev/null 2>&1 && continue
+    echo "Setting up $m..."
+    ( eval "$p" </dev/null ) || warn "$m setup step failed (error above). Retry by re-running the installer."
+  done
+fi
+trap 'on_fail' ERR
 
 # Finalize: first line per path keeps its original backup; only paths written this run get a fresh hash,
 # so edits made between runs still count as "changed since install" at uninstall.

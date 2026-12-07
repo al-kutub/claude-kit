@@ -8,7 +8,7 @@ jobs:
         with: { fetch-depth: 0 }
       - run: brew install shellcheck gitleaks
       - name: shellcheck
-        run: shellcheck -x install.sh uninstall.sh lib/*.sh scripts/*.sh tests/*.sh modules/*/files/hooks/*.sh modules/*/bin/*.sh
+        run: shellcheck -x install.sh uninstall.sh lib/*.sh scripts/*.sh tests/*.sh modules/*/files/hooks/*.sh modules/*/bin/*.sh modules/*/*.sh
       - name: gitleaks (full history)
         run: gitleaks detect --source . --log-opts=--all
       - name: personal-string grep

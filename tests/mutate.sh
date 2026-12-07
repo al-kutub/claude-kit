@@ -17,7 +17,9 @@ mut no-local-md install.sh 'plan write "$LOCAL_MD" "$STAGE/CLAUDE.local.md"
 elif' ':
 elif'
 mut no-apply-confirm install.sh 'ask "Apply these changes?" y ||' 'ask "Apply these changes?" y || true ||'
-mut no-selection-confirm install.sh 'ask "Continue with these modules?" y && break' 'break'
+mut no-menu install.sh '[ $INTERACTIVE = 1 ] && menu' ':'
+mut mcp-name-after-env modules/firecrawl-local/module.conf 'MCP_ADD="firecrawl-local -e FIRECRAWL_API_URL=http://localhost:3002' 'MCP_ADD="-e FIRECRAWL_API_URL=http://localhost:3002 firecrawl-local'
+mut memory-no-skip modules/memory/setup.sh 'have "$m" || ollama pull' 'ollama pull'
 mut dry-run-writes install.sh 'if [ $DRY = 1 ]; then' 'if false; then'
 mut no-invalid-check install.sh 'if [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then' 'if false; then'
 mut uninstall-no-restore uninstall.sh 'then run cp -pPR "$b/$rel" "$p"' 'then :'
