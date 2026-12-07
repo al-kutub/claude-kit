@@ -367,14 +367,16 @@ t_installed_module_survives_missing_dep() {
 fake_claude() {
   fake claude 'S="$HOME/cli"; mkdir -p "$S"; echo "$@" >>"$S/log"
 case "$1 $2" in
-  "mcp get") [ -e "$S/mcp-$3" ] ;;
+  "mcp get") mkdir -p "$HOME/.claude/state"; [ -e "$S/mcp-$3" ] ;;
   "mcp add") shift 4; name=""
     while [ $# -gt 0 ] && [ "$1" != -- ]; do
       if [ "$1" = -e ]; then shift; while [ $# -gt 0 ]; do case "$1" in -*) break ;; *=*) shift ;; *) echo "Invalid environment variable format: $1" >&2; exit 1 ;; esac; done
       else name="$1"; shift; fi
-    done; touch "$S/mcp-$name" ;;
-  "plugin install") echo "$3" >>"$S/plugins" ;;
-  "plugin list") if [ -e "$S/plugins" ]; then jq -R "{id: .}" "$S/plugins" | jq -s .; else echo "[]"; fi ;;
+    done; touch "$S/mcp-$name"; [ -e "$HOME/.claude.json" ] || echo "{}" >"$HOME/.claude.json"
+    jq --arg n "$name" ".mcpServers[\$n] = {}" "$HOME/.claude.json" >"$S/j" && cp "$S/j" "$HOME/.claude.json" ;;
+  "plugin install") mkdir -p "$HOME/.claude/plugins"; F="$HOME/.claude/plugins/installed_plugins.json"; [ -e "$F" ] || echo "{}" >"$F"
+    jq --arg n "$3" ".plugins[\$n] = []" "$F" >"$S/j" && cp "$S/j" "$F" ;;
+  "plugin list") mkdir -p "$HOME/.claude/backups"; echo "[]" ;;
 esac'
 }
 
@@ -386,6 +388,39 @@ t_mcp_modules_add_once() {
   ia '\n'; check '[ $? = 0 ] && grep -q "Nothing to change" "$HOME/.out"' "second run: nothing to do"
   check '! grep -q "Apply these changes" "$HOME/.pre-tty" && ! grep -q "mcp add" "$HOME/cli/log"' "second run: no prompt, no re-add"
   PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_cancel_and_dry_run_never_call_cli() {
+  sandbox; fake_claude; fake npx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
+  H0=$(tree_hash)
+  install --yes --dry-run --modules wigolo; check '[ "$(tree_hash)" = "$H0" ]' "dry run writes nothing"
+  ia '7\nn\n'; check '[ ! -e "$HOME/.claude" ] && [ ! -e "$HOME/cli" ]' "cancel: nothing written, CLI never run"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_unticked_homebrew_unticks_tools() {
+  sandbox
+  ia '5\n12\n\ny\n'; check 'awk "/\[ \] 13\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
+  PATH=$OLDP
+}
+
+t_wanted_module_can_be_unticked() {
+  printf '1\n\ny\n' >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"
+  CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install --modules enforcers
+  check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ ! -e "$HOME/.claude/hooks/git-guard.sh" ]' "unticked despite --modules"
+}
+
+t_invalid_settings_installs_nothing() {
+  sandbox; fake_brew; mkdir -p "$HOME/.claude"; printf '{bad' >"$HOME/.claude/settings.json"
+  ia '5\n\ny\n'; check '[ $? != 0 ] && [ ! -e "$HOME/brew.log" ]' "fails before any software install"
+  PATH=$OLDP
+}
+
+t_new_homebrew_added_to_profile() {
+  sandbox; fake_brew; mkdir -p "$HOME/hb"; mv "$HOME/bin/brew" "$HOME/hb/brew.later"
+  export CLAUDE_KIT_BREW_DIRS="$HOME/hb" CLAUDE_KIT_BREW_INSTALL='mv "$HOME/hb/brew.later" "$HOME/hb/brew"'
+  ia '5\n\ny\n'; check 'awk "/brew\" shellenv|brew shellenv/{n++} END{exit n != 1}" "$HOME/.zprofile"' "new terminals find brew tools: $(tail -5 "$HOME/.out")"
+  export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
 }
 
 t_cli_error_shown() {
@@ -434,7 +469,8 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   uninstall_after_user_edit invalid_settings no_tty_defaults without_enforcers missing_dep_skips_module \
   unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse plugin_marketplaces_declared stop_recursion_guard leak_grep \
   confirm_apply confirm_decline_apply confirm_toggle confirm_quit confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_locked \
-  dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cli_error_shown setup_step_failure_not_fatal memory_setup; do
+  dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
+  cli_error_shown setup_step_failure_not_fatal memory_setup; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"

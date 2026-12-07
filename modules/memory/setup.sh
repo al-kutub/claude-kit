@@ -11,7 +11,8 @@ fi
 
 if ! ollama list >/dev/null 2>&1; then
   echo "Starting Ollama..."
-  { brew list --formula ollama >/dev/null 2>&1 && brew services start ollama >/dev/null 2>&1; } ||
+  { brew list --formula ollama >/dev/null 2>&1 && brew services start ollama >/dev/null 2>&1 &&
+    echo "Ollama now starts at login (undo: brew services stop ollama)."; } ||
     open -a Ollama >/dev/null 2>&1 ||
     { nohup ollama serve >/dev/null 2>&1 & }
   i=0

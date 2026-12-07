@@ -51,6 +51,12 @@ for m in $WANT $WITHOUT; do in_list "$m" "$ORDER" || die "unknown module: $m (se
 bold "claude-kit installer. Backing up your current setup first."
 [ "$(uname)" = Darwin ] || warn "claude-kit targets macOS; continuing anyway."
 SETTINGS="$CLAUDE_DIR/settings.json"
+check_settings() {
+  if command -v jq >/dev/null && [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then
+    die "$SETTINGS is not valid JSON. Fix it first; nothing was changed."
+  fi
+}
+check_settings
 
 # ---- choose modules ----
 PREV=$(manifest_lines module | cut -f2 | tr '\n' ' ')
@@ -58,7 +64,7 @@ PREV=$(manifest_lines module | cut -f2 | tr '\n' ' ')
 if [ -n "$PREV" ]; then SEL="$PREV"
 else SEL=""; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && SEL="$SEL $m"; done
 fi
-SEL="$SEL $WANT"
+for m in $WANT; do case " $SEL " in *" $m "*) ;; *) SEL="$SEL $m" ;; esac; done
 missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; command -v "$b" >/dev/null || out="$out $b"; done; printf '%s' "${out# }"; }
 choose() { # CHOSEN from SEL; previously installed modules stay (removing one = uninstall + reinstall)
   local m; for m in $PREV; do in_list "$m" "$SEL" || SEL="$SEL $m"; done
@@ -105,6 +111,7 @@ menu() {
     [ -n "$NEEDED" ] && say "Software your selection needs:"
     for d in $NEEDED; do
       b=${d%%:*}; n=$((n + 1)); rows="$rows d:$b"; on=1; in_list "$b" "$OFF" && on=0
+      case "$NEEDED" in *brew:*) in_list brew "$OFF" && on=0 ;; esac
       if [ "$b" = brew ]; then row $on $n "Homebrew - installs the tools below (may ask for your password)"
       else row $on $n "$b - brew install ${d#*:}"; fi
     done
@@ -113,6 +120,7 @@ menu() {
     case "$REPLY" in q|Q) echo "Cancelled. Nothing changed."; exit 0 ;; esac
     set -f
     for tok in $(printf '%s' "$REPLY" | tr ',' ' '); do
+      # shellcheck disable=SC2086
       # shellcheck disable=SC2086
       # shellcheck disable=SC2086
       pick=$(printf '%s\n' $rows | awk -v n="$tok" 'n ~ /^[0-9]+$/ && NR == n + 0')
@@ -142,9 +150,15 @@ if [ -n "$NEEDED" ] && [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
       # The official installer is interactive: give it the terminal, not this script's pipe.
       # shellcheck disable=SC2016
       # shellcheck disable=SC2016
+      # shellcheck disable=SC2016
       HB=${CLAUDE_KIT_BREW_INSTALL-'/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'}
       eval "$HB" <"$TTY" || warn "Homebrew install failed. See https://brew.sh, then re-run."
       brew_path
+      # Homebrew's own "next step": without it new terminals (and Claude Code) cannot find the tools.
+      # shellcheck disable=SC2016
+      hb=$(command -v brew) && ! grep -q 'brew shellenv' "$HOME/.zprofile" 2>/dev/null &&
+        printf '\neval "$(%s shellenv)"\n' "$hb" >>"$HOME/.zprofile" &&
+        NOTE_HB="Added Homebrew to ~/.zprofile. Open a new terminal before starting Claude Code."
       continue
     fi
     command -v brew >/dev/null || continue
@@ -152,7 +166,10 @@ if [ -n "$NEEDED" ] && [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
     if brew install "$f" </dev/null; then
       BREWED="${BREWED:- Homebrew packages installed above were kept:} $f"
       [ "$f" = docker-desktop ] && { open -a Docker || warn "open Docker Desktop once to finish its setup"; }
-    else warn "brew install $f failed"; fi
+    else
+      warn "brew install $f failed"
+      [ "$f" = docker-desktop ] && warn "if Docker.app is already installed, open it once so the docker command appears, then re-run"
+    fi
   done
   hash -r
 fi
@@ -165,9 +182,7 @@ for m in $CHOSEN; do
 done
 command -v jq >/dev/null || die "jq is required. Install Homebrew (https://brew.sh) then: brew install jq"
 in_list core "$MODS" || die "core needs: $(missing_for core)"
-if [ -e "$SETTINGS" ] && ! jq empty "$SETTINGS" 2>/dev/null; then
-  die "$SETTINGS is not valid JSON. Fix it first; nothing was changed."
-fi
+check_settings
 
 # ---- plan (nothing written yet) ----
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
@@ -230,6 +245,8 @@ else plan write "$CMD_MD" "$STAGE/CLAUDE.md"; fi
 
 # ---- review ----
 cli_on() { [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; }
+has_mcp() { jq -e --arg n "$1" '.mcpServers[$n] != null' "$HOME/.claude.json" >/dev/null 2>&1; }
+has_plugin() { jq -e --arg n "$1" '.plugins[$n] != null' "$CLAUDE_DIR/plugins/installed_plugins.json" >/dev/null 2>&1; }
 show_plan() { # $1 = prefix for each line; remaining args = settings fragments
   local pre="$1"; shift
   while IFS="$TAB" read -r k t s; do
@@ -239,10 +256,9 @@ show_plan() { # $1 = prefix for each line; remaining args = settings fragments
   done <"$PLAN"
   if cli_on; then
     for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
-      claude mcp get "$n" </dev/null >/dev/null 2>&1 || echo "${pre}would add MCP server $n (user scope)"; done
-    have_p=$(claude plugin list --json </dev/null 2>/dev/null | jq -r '.[].id' 2>/dev/null) || have_p=""
+      has_mcp "$n" || echo "${pre}would add MCP server $n (user scope)"; done
     jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r q; do
-      printf '%s\n' "$have_p" | grep -qxF "$q" || echo "${pre}would install plugin $q"; done
+      has_plugin "$q" || echo "${pre}would install plugin $q"; done
   fi
   if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
     for m in $MODS; do q=$(conf "$m" POST); [ -n "$q" ] || continue
@@ -319,7 +335,7 @@ MCPS=""
 if cli_on; then
   for m in $MODS; do
     n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
-    claude mcp get "$n" </dev/null >/dev/null 2>&1 && continue
+    has_mcp "$n" && continue
     c="claude mcp add -s user $(conf "$m" MCP_ADD)"
     if out=$(eval "$c" </dev/null 2>&1); then MCPS="$MCPS $n"; else failed "could not add MCP server $n" "$c" "$out"; fi
   done
@@ -361,6 +377,7 @@ printf 'Installed modules: %s\n' "${MODS# }"
 [ -n "$SKIPPED" ] && printf 'Skipped:\n%b' "$SKIPPED"
 [ -n "$REPLACED" ] && printf 'Replaced (originals in backup):\n%b' "$REPLACED"
 [ -n "${NOTE_SL:-}" ] && echo "$NOTE_SL"
+[ -n "${NOTE_HB:-}" ] && echo "$NOTE_HB"
 [ -n "${NOTE_ADOPT:-}" ] && echo "$NOTE_ADOPT"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ -d "$HOME/.local/bin" ] && echo "Add wrappers to PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;; esac
 [ -n "$BK" ] && bold "Backup saved: $BK/  (undo: $KIT/uninstall.sh)"
