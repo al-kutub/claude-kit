@@ -30,6 +30,16 @@ if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; then
   done
 fi
 
+# Stop what a module started (each module.conf says how).
+if [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ]; then
+  for m in $(manifest_lines module | cut -f2); do
+    # shellcheck disable=SC1090
+    u=$([ -f "$KIT/modules/$m/module.conf" ] && . "$KIT/modules/$m/module.conf" && printf '%s' "${UNDO:-}")
+    [ -z "$u" ] && continue
+    if [ $DRY = 1 ]; then echo "[dry-run] would stop $m"; else eval "$u" || warn "could not stop $m"; fi
+  done
+fi
+
 CHANGED=""
 # Reverse order so later changes are undone first.
 UNDO=$(mktemp); trap 'rm -f "$UNDO"' EXIT
