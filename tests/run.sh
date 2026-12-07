@@ -7,6 +7,7 @@ KIT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
 PASS=0 FAIL=0 FAILED=""
 export CLAUDE_KIT_SKIP_CLI=1 CLAUDE_KIT_TTY=/nonexistent/tty
+export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false
 
 ok()   { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
@@ -227,6 +228,12 @@ t_shipped_rules_parse() {
   done
 }
 
+t_plugin_marketplaces_declared() { # a fresh machine has no marketplaces: each module declares its own
+  for f in "$KIT"/modules/*/settings.json; do
+    check '[ "$(jq -r "((.enabledPlugins // {} | keys | map(split(\"@\")[1])) - (.extraKnownMarketplaces // {} | keys)) | length" "$f")" = 0 ]' "undeclared marketplace in $f"
+  done
+}
+
 t_stop_recursion_guard() {
   BIN="$HOME/bin"; mkdir -p "$BIN"
   printf '#!/bin/sh\ntouch "%s/spawned"\n' "$HOME" >"$BIN/python3"; chmod +x "$BIN/python3"
@@ -248,38 +255,42 @@ t_leak_grep() {
 # Interactive runs: answers come from a file read line by line (CLAUDE_KIT_TTY), prompts go to a log.
 ia() { printf '%b' "$1" >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"; CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install; }
 
-E11='\n\n\n\n\n\n\n\n\n\n\n'  # accept all 11 optional-module defaults
-
+# Menu input, one line per round: numbers toggle a row, Enter confirms. Rows 1-11 are the optional
+# modules in install order (1 enforcers, 3 pnpm, 5 memory); missing dependencies follow from 12.
 t_confirm_apply() {
-  ia "${E11}y\ny\n"; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  ia '\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
   check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ -L "$HOME/.claude/hooks/git-guard.sh" ]' "defaults installed: core + enforcers"
   check '[ ! -e "$HOME/.local/bin/pnpm-build" ]' "non-default module not installed"
   check 'grep -q "Planned changes" "$HOME/.pre-tty" && grep -q "Apply these changes" "$HOME/.pre-tty"' "plan shown, apply asked"
-  check 'grep -q "\[1/11\] enforcers" "$HOME/.pre-tty" && grep -q "\[2/11\] rtk" "$HOME/.pre-tty" && grep -q "You selected" "$HOME/.pre-tty"' "one question per module, then summary"
+  check 'grep -q "\[\*\]  1\. enforcers" "$HOME/.pre-tty" && grep -q "\[ \]  3\. pnpm" "$HOME/.pre-tty" && grep -q "11\. dotfiles-autocommit" "$HOME/.pre-tty"' "menu marks defaults with *"
 }
 
 t_confirm_decline_apply() {
   H0=$(tree_hash)
-  ia "${E11}y\nn\n"; check '[ $? = 0 ]' "exit 0"
+  ia '\nn\n'; check '[ $? = 0 ]' "exit 0"
   check '[ "$(tree_hash)" = "$H0" ]' "nothing written"
   check '[ ! -e "$HOME/.claude-backups" ] && grep -q "Cancelled" "$HOME/.out"' "no backup, cancelled"
 }
 
-t_confirm_back_to_menu() {
-  ia "${E11}n\n\n\ny\n\n\n\n\n\n\n\n\ny\ny\n"; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
-  check '[ -L "$HOME/.local/bin/pnpm-build" ]' "answer changed on second pass is applied"
-  check '[ "$(grep -c "^\[1/11\]" "$HOME/.pre-tty")" = 2 ]' "questions asked again after declining"
+t_confirm_toggle() {
+  ia '1, 3\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check '[ -L "$HOME/.local/bin/pnpm-build" ]' "toggled on is installed"
+  check '[ ! -e "$HOME/.claude/hooks/git-guard.sh" ]' "toggled off is not installed"
+}
+
+t_confirm_quit() {
+  H0=$(tree_hash); ia 'q\n'; check '[ $? = 0 ] && [ "$(tree_hash)" = "$H0" ]' "q cancels, nothing written"
 }
 
 t_confirm_junk_reprompts() {
-  ia "maybe\n${E11}y\ny\n"; check '[ $? = 0 ]' "exit 0"
-  check 'grep -q "Please answer y or n" "$HOME/.pre-tty" && [ -L "$HOME/.claude/hooks/statusline.sh" ]' "junk re-asked, then accepted"
+  ia 'maybe\n99\n\ny\n'; check '[ $? = 0 ]' "exit 0"
+  check '[ "$(grep -c "is not a row number" "$HOME/.pre-tty")" = 2 ] && [ -L "$HOME/.claude/hooks/statusline.sh" ]' "junk re-asked, then accepted"
 }
 
 t_confirm_eof_cancels() {
   H0=$(tree_hash)
-  ia "${E11}y\n"; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out at the apply prompt: cancelled, nothing written"
-  ia '\n\n'; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out mid-questions: cancelled, no loop"
+  ia '\n'; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out at the apply prompt: cancelled, nothing written"
+  ia '3\n'; check '[ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "answers ran out in the menu: cancelled, no loop"
 }
 
 t_confirm_cli_actions_asked() { # plugin/MCP/setup calls are part of the plan, even when no file changes
@@ -287,22 +298,179 @@ t_confirm_cli_actions_asked() { # plugin/MCP/setup calls are part of the plan, e
   OLDP=$PATH; PATH="$HOME/bin:$PATH"; export CLAUDE_KIT_SKIP_CLI=
   install --yes; check 'awk "/plugin install/{f=1} END{exit !f}" "$HOME/claude.log"' "first run installs plugins via the CLI"
   : >"$HOME/claude.log"
-  ia "${E11#??}y\nn\n"  # enforcers is already installed, so 10 questions
-  check '[ ! -s "$HOME/claude.log" ]' "declined: the claude CLI was not called"
+  ia '\nn\n'
+  check '! grep -q "plugin install\|marketplace add\|mcp add" "$HOME/claude.log"' "declined: nothing installed through the CLI"
   check 'grep -q "would install plugin" "$HOME/.pre-tty" && grep -q "Cancelled" "$HOME/.out"' "plugin step listed and asked even with no file changes"
   PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
 }
 
-t_confirm_without_skips_question() {
-  : >"$HOME/.pre-tty"; printf '\n\n\n\n\n\n\n\n\n\ny\ny\n' >"$HOME/.pre-ans"
+t_confirm_without_locked() {
+  : >"$HOME/.pre-tty"; printf '1\n\ny\n' >"$HOME/.pre-ans"
   CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install --without enforcers
-  check 'grep -q "skipped (--without)" "$HOME/.pre-tty" && ! grep -q "Install enforcers?" "$HOME/.pre-tty"' "--without module is not asked"
+  check 'grep -q "enforcers.*(--without)" "$HOME/.pre-tty" && [ ! -e "$HOME/.claude/hooks/git-guard.sh" ]' "--without module cannot be toggled on"
+}
+
+# Fake toolchain on a minimal PATH so the host's brew/ollama/node never leak into a test.
+fake() { printf '#!/bin/sh\n%s\n' "$2" >"$HOME/bin/$1"; chmod +x "$HOME/bin/$1"; }
+sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
+fake_brew() { fake brew 'echo "$@" >>"$HOME/brew.log"; if [ "$1" = install ]; then printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/$2"; chmod +x "$HOME/bin/$2"; fi'; }
+
+t_dep_row_installs() {
+  sandbox; fake_brew
+  ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check 'grep -q "\[\*\] 12\. ollama.*brew install ollama" "$HOME/.pre-tty"' "missing dependency has its own checked row"
+  check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "dependency installed, module installed"
+  PATH=$OLDP
+}
+
+t_dep_row_unchecked() {
+  sandbox; fake_brew
+  ia '5\n12\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check '[ ! -e "$HOME/brew.log" ] && [ ! -e "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "unchecked dependency: no brew, module skipped"
+  check 'grep -q "memory (needs ollama)" "$HOME/.out"' "says why"
+  PATH=$OLDP
+}
+
+t_homebrew_itself_installed() {
+  sandbox; fake_brew; mv "$HOME/bin/brew" "$HOME/brew.later"
+  export CLAUDE_KIT_BREW_INSTALL='mv "$HOME/brew.later" "$HOME/bin/brew"'
+  ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check 'grep -q "\[\*\] 12\. Homebrew" "$HOME/.pre-tty"' "Homebrew has its own row"
+  check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "brew, then the tool, then the module"
+  export CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
+}
+
+t_docker_installs_desktop_app() {
+  sandbox; fake_brew; fake npx 'exit 0'; fake open 'echo "$@" >>"$HOME/open.log"'
+  ia '8\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  check 'grep -qx "install docker-desktop" "$HOME/brew.log"' "Docker Desktop, not just the docker CLI"
+  PATH=$OLDP
+}
+
+t_jq_installed_from_menu() {
+  sandbox; REAL_JQ=$(command -v jq); rm "$HOME/bin/jq"
+  [ -x /usr/bin/jq ] && { PATH=$OLDP; return; } # macOS 15+ ships jq in /usr/bin: nothing to install there
+  fake brew "ln -sf \"$REAL_JQ\" \"\$HOME/bin/jq\""
+  ia '\ny\n'; check '[ $? = 0 ] && [ -L "$HOME/.claude/hooks/statusline.sh" ]' "jq installed, then kit: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
+}
+
+t_installed_module_survives_missing_dep() {
+  sandbox; fake ollama 'exit 0'
+  install --yes --modules memory; rm "$HOME/bin/ollama"
+  install --yes; check '[ $? = 0 ] && grep -q "^module.memory$" "$HOME/.claude/claude-kit-manifest"' "still recorded as installed"
+  check 'grep -q "memory.*ollama" "$HOME/.out"' "warns about the missing tool"
+  PATH=$OLDP
+}
+
+# Mimics the real CLI: -e takes every following word until the next flag.
+fake_claude() {
+  fake claude 'S="$HOME/cli"; mkdir -p "$S"; echo "$@" >>"$S/log"
+case "$1 $2" in
+  "mcp get") mkdir -p "$HOME/.claude/state"; [ -e "$S/mcp-$3" ] ;;
+  "mcp add") shift 4; name=""
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      if [ "$1" = -e ]; then shift; while [ $# -gt 0 ]; do case "$1" in -*) break ;; *=*) shift ;; *) echo "Invalid environment variable format: $1" >&2; exit 1 ;; esac; done
+      else name="$1"; shift; fi
+    done; touch "$S/mcp-$name"; [ -e "$HOME/.claude.json" ] || echo "{}" >"$HOME/.claude.json"
+    jq --arg n "$name" ".mcpServers[\$n] = {}" "$HOME/.claude.json" >"$S/j" && cp "$S/j" "$HOME/.claude.json" ;;
+  "plugin install") mkdir -p "$HOME/.claude/plugins"; F="$HOME/.claude/plugins/installed_plugins.json"; [ -e "$F" ] || echo "{}" >"$F"
+    jq --arg n "$3" ".plugins[\$n] = []" "$F" >"$S/j" && cp "$S/j" "$F" ;;
+  "plugin list") mkdir -p "$HOME/.claude/backups"; echo "[]" ;;
+esac'
+}
+
+t_mcp_modules_add_once() {
+  sandbox; fake_claude; for b in docker npx uvx; do fake $b 'exit 0'; done; export CLAUDE_KIT_SKIP_CLI=
+  install --yes --modules semble,wigolo,firecrawl-local
+  check '! grep -q "could not add" "$HOME/.out"' "every MCP server added: $(grep -A3 "could not" "$HOME/.out")"
+  : >"$HOME/cli/log"
+  ia '\n'; check '[ $? = 0 ] && grep -q "Nothing to change" "$HOME/.out"' "second run: nothing to do"
+  check '! grep -q "Apply these changes" "$HOME/.pre-tty" && ! grep -q "mcp add" "$HOME/cli/log"' "second run: no prompt, no re-add"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_cancel_and_dry_run_never_call_cli() {
+  sandbox; fake_claude; fake npx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
+  H0=$(tree_hash)
+  install --yes --dry-run --modules wigolo; check '[ "$(tree_hash)" = "$H0" ]' "dry run writes nothing"
+  ia '7\nn\n'; check '[ ! -e "$HOME/.claude" ] && [ ! -e "$HOME/cli" ]' "cancel: nothing written, CLI never run"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_unticked_homebrew_unticks_tools() {
+  sandbox
+  ia '5\n12\n\ny\n'; check 'awk "/\[ \] 13\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
+  PATH=$OLDP
+}
+
+t_wanted_module_can_be_unticked() {
+  printf '1\n\ny\n' >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"
+  CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install --modules enforcers
+  check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ ! -e "$HOME/.claude/hooks/git-guard.sh" ]' "unticked despite --modules"
+}
+
+t_invalid_settings_installs_nothing() {
+  sandbox; fake_brew; mkdir -p "$HOME/.claude"; printf '{bad' >"$HOME/.claude/settings.json"
+  ia '5\n\ny\n'; check '[ $? != 0 ] && [ ! -e "$HOME/brew.log" ]' "fails before any software install"
+  PATH=$OLDP
+}
+
+t_new_homebrew_added_to_profile() {
+  sandbox; fake_brew; mkdir -p "$HOME/hb"; mv "$HOME/bin/brew" "$HOME/hb/brew.later"
+  export CLAUDE_KIT_BREW_DIRS="$HOME/hb" CLAUDE_KIT_BREW_INSTALL='mv "$HOME/hb/brew.later" "$HOME/hb/brew"'
+  ia '5\n\ny\n'; check 'awk "/brew\" shellenv|brew shellenv/{n++} END{exit n != 1}" "$HOME/.zprofile"' "new terminals find brew tools: $(tail -5 "$HOME/.out")"
+  export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
+}
+
+t_cli_error_shown() {
+  sandbox; fake npx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
+  fake claude 'case "$1 $2" in "mcp get") exit 1 ;; "mcp add") echo "boom-reason" >&2; exit 1 ;; esac'
+  install --yes --modules wigolo; check '[ $? = 0 ]' "exit 0"
+  check 'grep -q "boom-reason" "$HOME/.out" && grep -q "claude mcp add -s user wigolo" "$HOME/.out"' "real error and retry command shown"
+  check '! grep -q "Install stopped" "$HOME/.out"' "a skipped item is not reported as an aborted install"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+# Fake ollama: server is "up" once $HOME/up exists; pulled models are files in $HOME/models.
+fake_ollama() {
+  mkdir -p "$HOME/models"
+  fake ollama 'case "$1" in
+  list) [ -e "$HOME/up" ] ;;
+  serve) touch "$HOME/up" ;;
+  show) [ -e "$HOME/models/$(echo "$2" | tr "/:" "__")" ] ;;
+  pull) [ -e "$HOME/up" ] || exit 1; [ -e "$HOME/nopull" ] && { echo "pull-boom" >&2; exit 1; }
+        echo "$2" >>"$HOME/pulls"; touch "$HOME/models/$(echo "$2" | tr "/:" "__")" ;;
+esac'
+  fake brew 'exit 1'; fake open 'exit 1'
+}
+memsetup() { OLLAMA_WAIT=5 bash "$KIT/modules/memory/setup.sh" "$@" >"$HOME/.out" 2>&1; }
+
+t_setup_step_failure_not_fatal() {
+  sandbox; export CLAUDE_KIT_SKIP_CLI=; fake_ollama; touch "$HOME/nopull"
+  OLLAMA_WAIT=5 install --yes --modules memory; check '[ $? = 0 ]' "exit 0"
+  check 'grep -q "pull-boom" "$HOME/.out" && grep -q "memory setup step failed" "$HOME/.out" && ! grep -q "Install stopped" "$HOME/.out"' "real error shown, install not aborted: $(tail -8 "$HOME/.out")"
+  rm "$HOME/nopull"; OLLAMA_WAIT=5 install --yes; check '[ $? = 0 ] && [ "$(wc -l <"$HOME/pulls" | tr -d " ")" = 2 ]' "re-run finishes the download"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+t_memory_setup() {
+  sandbox; fake_ollama
+  memsetup --check; check '[ $? != 0 ]' "check: models missing"
+  memsetup; check '[ $? = 0 ] && [ "$(wc -l <"$HOME/pulls" | tr -d " ")" = 2 ]' "starts a stopped server, pulls both: $(tail -3 "$HOME/.out")"
+  memsetup; check '[ $? = 0 ] && [ "$(wc -l <"$HOME/pulls" | tr -d " ")" = 2 ]' "second run pulls nothing"
+  memsetup --check; check '[ $? = 0 ]' "check: done"
+  rm "$HOME"/models/*; touch "$HOME/nopull"
+  memsetup; check '[ $? != 0 ] && grep -q "pull-boom" "$HOME/.out"' "failed pull is loud"
+  PATH=$OLDP
 }
 
 for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_existing uninstall_fresh \
   uninstall_after_user_edit invalid_settings no_tty_defaults without_enforcers missing_dep_skips_module \
-  unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse stop_recursion_guard leak_grep \
-  confirm_apply confirm_decline_apply confirm_back_to_menu confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_skips_question; do
+  unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse plugin_marketplaces_declared stop_recursion_guard leak_grep \
+  confirm_apply confirm_decline_apply confirm_toggle confirm_quit confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_locked \
+  dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
+  cli_error_shown setup_step_failure_not_fatal memory_setup; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
