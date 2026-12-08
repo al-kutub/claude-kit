@@ -25,6 +25,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# npm only forwards script args that follow "--".
+[[ "$PM" == "npm run" && $# -gt 0 ]] && set -- -- "$@"
+
 OUTPUT=$($PM build "$@" 2>&1)
 EXIT=$?
 

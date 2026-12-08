@@ -587,6 +587,23 @@ exec "$HOME/bin/docker-real" "$@"'
   PATH=$OLDP
 }
 
+t_npm_wrappers() {
+  sandbox; fake npm 'echo "$@" >>"$HOME/npm.log"; echo "Build succeeded"; exit "${NPM_RC:-0}"'
+  install --yes --modules pnpm
+  for w in build lint test; do check '[ -x "$HOME/.local/bin/npm-$w" ]' "npm-$w installed"; done
+  "$HOME/.local/bin/npm-build" >/dev/null 2>&1; "$HOME/.local/bin/npm-lint" -- --fix >/dev/null 2>&1; "$HOME/.local/bin/npm-test" -- -t x >/dev/null 2>&1
+  check '[ "$(cat "$HOME/npm.log")" = "run build
+run lint -- --fix
+test -- -t x" ]' "runs npm, forwarding args: $(cat "$HOME/npm.log")"
+  NPM_RC=3 "$HOME/.local/bin/npm-build" >/dev/null 2>&1; check '[ $? = 3 ]' "exit code kept"
+  check 'grep -q "npm-build" "$KIT/modules/pnpm/files/claude-kit-rules/pnpm.rules" && ! grep -q "pnpm-[a-z]* --npm" "$KIT/modules/pnpm/files/claude-kit-rules/pnpm.rules"' "hook points npm users at npm-*"
+  hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
+  install --yes --modules enforcers,pnpm
+  check 'hook "npm run build" | grep -q "npm-build"' "raw npm run build is redirected: $(hook "npm run build")"
+  for c in "npm run build:prod" "npm run lint:fix"; do check '! hook "$c" | grep -q "npm-"' "$c is not blocked"; done
+  PATH=$OLDP
+}
+
 t_images_all_pinned() {
   F="$KIT/modules/firecrawl-local/docker-compose.yaml"
   check '[ "$(grep -c "image:" "$F")" = "$(grep -c "image:.*@sha256:" "$F")" ]' "every image pinned by digest"
@@ -616,7 +633,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
