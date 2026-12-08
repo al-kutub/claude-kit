@@ -257,6 +257,10 @@ else plan write "$CMD_MD" "$STAGE/CLAUDE.md"; fi
 cli_on() { [ -z "${CLAUDE_KIT_SKIP_CLI:-}" ] && command -v claude >/dev/null; }
 has_mcp() { jq -e --arg n "$1" '.mcpServers[$n] != null' "$HOME/.claude.json" >/dev/null 2>&1; }
 has_plugin() { jq -e --arg n "$1" '.plugins[$n] != null' "$CLAUDE_DIR/plugins/installed_plugins.json" >/dev/null 2>&1; }
+old_mcp() { # old_mcp <module>: its server is still the entry an earlier kit version added
+  local o; o=$(conf "$1" MCP_OLD); [ -n "$o" ] &&
+    jq -e --arg n "$(conf "$1" MCP_NAME)" --arg o "$o" '.mcpServers[$n] | ([.command] + (.args // []) | join(" ")) == $o and (.env // {}) == {}' "$HOME/.claude.json" >/dev/null 2>&1
+}
 show_plan() { # $1 = prefix for each line; remaining args = settings fragments
   local pre="$1"; shift
   while IFS="$TAB" read -r k t s; do
@@ -266,7 +270,8 @@ show_plan() { # $1 = prefix for each line; remaining args = settings fragments
   done <"$PLAN"
   if cli_on; then
     for m in $MODS; do n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
-      has_mcp "$n" || echo "${pre}would add MCP server $n (user scope)"; done
+      if old_mcp "$m"; then echo "${pre}would update MCP server $n"
+      else has_mcp "$n" || echo "${pre}would add MCP server $n (user scope)"; fi; done
     jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' "$@" | while read -r q; do
       has_plugin "$q" || echo "${pre}would install plugin $q"; done
   fi
@@ -345,9 +350,15 @@ MCPS=""
 if cli_on; then
   for m in $MODS; do
     n=$(conf "$m" MCP_NAME); [ -n "$n" ] || continue
-    has_mcp "$n" && continue
     c="claude mcp add -s user $(conf "$m" MCP_ADD)"
-    if out=$(eval "$c" </dev/null 2>&1); then MCPS="$MCPS $n"; else failed "could not add MCP server $n" "$c" "$out"; fi
+    update=0
+    if old_mcp "$m"; then
+      update=1
+      out=$(claude mcp remove -s user "$n" </dev/null 2>&1) || { failed "could not update MCP server $n" "claude mcp remove -s user $n && $c" "$out"; continue; }
+    elif has_mcp "$n"; then continue
+    fi
+    # An update keeps whatever the record already says about who added the server.
+    if out=$(eval "$c" </dev/null 2>&1); then [ $update = 1 ] || MCPS="$MCPS $n"; else failed "could not add MCP server $n" "$c" "$out"; fi
   done
   jq -r '.extraKnownMarketplaces // {} | to_entries[] | .value.source.repo // .value.source.url // empty' "$@" | while read -r r; do
     out=$(claude plugin marketplace add "$r" </dev/null 2>&1) || failed "could not add plugin marketplace $r" "claude plugin marketplace add $r" "$out"; done
