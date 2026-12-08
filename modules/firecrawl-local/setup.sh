@@ -5,7 +5,8 @@ set -u
 FILE="$(cd "$(dirname "$0")" && pwd)/docker-compose.yaml"
 URL=http://127.0.0.1:3002
 APP_BIN=${CLAUDE_KIT_DOCKER_BIN-/Applications/Docker.app/Contents/Resources/bin}
-command -v docker >/dev/null || PATH="$PATH:$APP_BIN"
+# Always: docker can be on PATH while its credential helper only exists inside Docker.app.
+PATH="$PATH:$APP_BIN"
 die() { echo "error: $*" >&2; exit 1; }
 # A half-started engine can block docker forever, so every probe has a time limit.
 docker_up() { perl -e 'alarm shift; exec @ARGV; exit 127' "${DOCKER_PROBE:-15}" docker info "$@" 2>/dev/null; }
