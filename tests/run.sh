@@ -542,6 +542,15 @@ t_firecrawl_edges() {
   PATH=$OLDP
 }
 
+t_docker_on_path_without_credential_helper() {
+  sandbox; fake_stack; mkdir -p "$HOME/app"; printf '#!/bin/sh\n' >"$HOME/app/docker-credential-desktop"; chmod +x "$HOME/app/docker-credential-desktop"
+  mv "$HOME/bin/docker" "$HOME/bin/docker-real"
+  fake docker 'case "$*" in *" up "*) command -v docker-credential-desktop >/dev/null || { echo "error getting credentials" >&2; exit 1; } ;; esac
+exec "$HOME/bin/docker-real" "$@"'
+  CLAUDE_KIT_DOCKER_BIN="$HOME/app" fcsetup; check '[ $? = 0 ] && [ -e "$HOME/stack" ]' "credential helper inside Docker.app is found: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
+}
+
 t_images_all_pinned() {
   F="$KIT/modules/firecrawl-local/docker-compose.yaml"
   check '[ "$(grep -c "image:" "$F")" = "$(grep -c "image:.*@sha256:" "$F")" ]' "every image pinned by digest"
@@ -571,7 +580,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
