@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | core | always | `CLAUDE.md` habits (TDD, risk tiers, action gate, git rules), statusline with 5h/7d usage bars, caveman + ponytail plugins, notify/lint/task hooks, skills (session handoff, scope interview, build-product, worktree merge, old-coder), `/ctx` | jq |
 | enforcers | on | Denies raw commands that have an installed wrapper, commit/push on main, and Claude attribution in commits/PRs. Asks before Opus or a 4th+ subagent. Sets `includeCoAuthoredBy: false` | jq |
 | rtk | off | [rtk](https://github.com/rtk-ai/rtk) output filter hook + `git-log`, `git-diff`, `find-files`, `env-safe` | rtk |
-| pnpm | off | `pnpm-build/lint/test`, `tsc-check` wrappers | |
+| pnpm | off | `pnpm-build/lint/test`, `npm-build/lint/test`, `tsc-check` wrappers | |
 | dotnet | off | `dotnet-build/test/migration` wrappers | |
 | memory | off | Local semantic memory (SQLite + Ollama): relevant notes injected per prompt, decisions extracted at turn end | ollama, python3 |
 | semble | off | semble MCP code search | uv |
