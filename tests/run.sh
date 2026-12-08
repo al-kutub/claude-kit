@@ -424,6 +424,42 @@ t_new_homebrew_added_to_profile() {
   export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
 }
 
+t_old_semble_entry_updated() {
+  sandbox; fake_claude; fake uvx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
+  echo '{"mcpServers":{"semble":{"command":"uvx","args":["--from","semble[mcp]","semble"]}}}' >"$HOME/.claude.json"
+  install --yes --modules semble
+  check 'grep -q "mcp remove -s user semble" "$HOME/cli/log" && grep -q "mcp add -s user semble -- uvx --python 3.12" "$HOME/cli/log"' "old kit entry replaced: $(cat "$HOME/cli/log")"
+  check '! grep -q "^mcp.semble" "$HOME/.claude/claude-kit-manifest"' "an entry the kit did not add is not claimed"
+  echo '{"mcpServers":{"semble":{"command":"uvx","args":["--from","semble[mcp]","semble"],"env":{"MINE":"1"}}}}' >"$HOME/.claude.json"; : >"$HOME/cli/log"
+  install --yes; check '! grep -q "mcp remove" "$HOME/cli/log"' "an entry with the user's own env is left alone"
+  echo '{"mcpServers":{"semble":{"command":"my-semble","args":[]}}}' >"$HOME/.claude.json"; : >"$HOME/cli/log"
+  install --yes; check '! grep -q "mcp remove" "$HOME/cli/log" && ! grep -q "mcp add" "$HOME/cli/log"' "a customised entry is left alone"
+  PATH=$OLDP; export CLAUDE_KIT_SKIP_CLI=1
+}
+
+# Fake npx: a half-installed cache fails like Node does, until that cache directory is gone.
+fake_broken_npx() {
+  mkdir -p "$HOME/my npm/_npx/abc123/node_modules" "$HOME/my npm/_npx/keep"
+  fake npx 'd="$HOME/my npm/_npx/abc123"
+[ -e "$d" ] && { echo "Error: Cannot find package '\''$d/node_modules/cli-cursor/index.js'\'' imported from $d/node_modules/ora/index.js" >&2; echo "  code: ERR_MODULE_NOT_FOUND" >&2; exit 1; }
+case " $* " in *" --offline "*) [ -e "$HOME/cached" ] || exit 1 ;; *) touch "$HOME/cached" ;; esac'
+  fake npm 'echo "$HOME/my npm"'
+}
+wgsetup() { bash "$KIT/modules/wigolo/setup.sh" "$@" >"$HOME/.out" 2>&1; }
+
+t_wigolo_setup() {
+  sandbox; fake_broken_npx
+  wgsetup --check; check '[ $? != 0 ] && [ -d "$HOME/my npm/_npx/abc123" ]' "check reports a broken cache without touching it"
+  wgsetup; check '[ $? = 0 ] && [ ! -e "$HOME/my npm/_npx/abc123" ] && [ -d "$HOME/my npm/_npx/keep" ]' "only the broken cache removed: $(tail -3 "$HOME/.out")"
+  wgsetup --check; check '[ $? = 0 ]' "check: done"
+  mkdir -p "$HOME/other/_npx/abc123"
+  fake npx 'echo "Error: Cannot find module '\''$HOME/other/_npx/abc123/node_modules/x.js'\''" >&2; exit 1'
+  wgsetup; check '[ $? != 0 ] && [ -d "$HOME/other/_npx/abc123" ]' "never removes anything outside the npm cache"
+  fake npx 'echo "registry-boom" >&2; exit 1'
+  wgsetup; check '[ $? != 0 ] && grep -q "registry-boom" "$HOME/.out" && [ -d "$HOME/my npm/_npx/keep" ]' "other failures shown, nothing removed"
+  PATH=$OLDP
+}
+
 t_cli_error_shown() {
   sandbox; fake npx 'exit 0'; export CLAUDE_KIT_SKIP_CLI=
   fake claude 'case "$1 $2" in "mcp get") exit 1 ;; "mcp add") echo "boom-reason" >&2; exit 1 ;; esac'
@@ -578,7 +614,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   unknown_module rerun_keeps_edit_record missing_manifest_adopts partial_failure_undoable space_in_home replaced_link_reported git_guard enforcer_rules shipped_rules_parse plugin_marketplaces_declared stop_recursion_guard leak_grep \
   confirm_apply confirm_decline_apply confirm_toggle confirm_quit confirm_junk_reprompts confirm_eof_cancels confirm_cli_actions_asked confirm_without_locked \
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
-  cli_error_shown setup_step_failure_not_fatal memory_setup \
+  cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
   uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper images_all_pinned; do
   run "$t"
