@@ -3,17 +3,9 @@
     "commit-commands@claude-plugins-official": true,
     "feature-dev@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
-    "csharp-lsp@claude-plugins-official": true,
-    "firecrawl@claude-plugins-official": true,
-    "cloudflare@cloudflare": true
+    "csharp-lsp@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
-    "cloudflare": {
-      "source": {
-        "source": "github",
-        "repo": "cloudflare/skills"
-      }
-    },
     "claude-plugins-official": {
       "source": {
         "source": "github",

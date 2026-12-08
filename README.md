@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | wigolo | off | wigolo MCP web search/fetch | node |
 | firecrawl-local | off | firecrawl MCP pointed at a self-hosted Firecrawl on `localhost:3002` ; the installer starts Docker and the stack, bound to localhost only, and it restarts with Docker | node, docker |
 | chrome-devtools | off | chrome-devtools-mcp plugin | |
-| plugins-extra | off | commit-commands, feature-dev, TypeScript + C# LSPs, firecrawl, cloudflare plugins | |
+| plugins-extra | off | commit-commands, feature-dev, TypeScript + C# LSPs plugins | |
 | dotfiles-autocommit | off | Auto-commits edits under `~/.claude` if it is a git repo (uses your git identity) | git |
 
 Missing tools: each gets its own row in the checklist. Untick one (or use `--yes`, which never installs software) and the modules needing it are skipped, with the reason.
