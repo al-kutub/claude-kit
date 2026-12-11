@@ -65,10 +65,8 @@ check_settings
 
 # ---- choose modules ----
 PREV=$(manifest_lines module | cut -f2 | tr '\n' ' ')
-# Start from defaults (or what an earlier run installed); --modules adds, --without removes.
-if [ -n "$PREV" ]; then SEL="$PREV"
-else SEL=""; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && SEL="$SEL $m"; done
-fi
+# Start from the defaults plus what an earlier run installed; --modules adds, --without removes.
+SEL="$PREV"; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && ! in_list "$m" "$SEL" && SEL="$SEL $m"; done
 for m in $WANT; do case " $SEL " in *" $m "*) ;; *) SEL="$SEL $m" ;; esac; done
 have() { case "$1" in /*) [ -e "$1" ] ;; *) command -v "$1" >/dev/null ;; esac; } # a /path is an app, anything else a command
 missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; have "$b" || out="$out $b"; done; printf '%s' "${out# }"; }
@@ -101,42 +99,92 @@ OFF="" # tools the user unticked
 toggle() { # toggle <word> <list>
   if in_list "$1" "$2"; then printf ' %s ' "$2" | sed "s| $1 | |"; else printf '%s %s' "$2" "$1"; fi
 }
-row() { # row <ticked 0|1> <number> <text>
-  local x=" "; [ "$1" = 1 ] && x="*"; say "  [$x] $(printf '%2s' "$2"). $3"
+KEYS=0 SHOWN=0 MSG="" COLS=80
+out() { # out <text> [highlight 0|1]: one menu line. In key mode it is cut to the terminal width so redraws line up.
+  local t="$1"
+  if [ "$KEYS" = 1 ]; then
+    t=${t:0:$((COLS - 1))}
+    [ "${2:-0}" = 1 ] && t=$(printf '\033[7m%s\033[0m' "$t")
+  fi
+  say "$t"; SHOWN=$((SHOWN + 1))
+}
+row() { # row <ticked 0|1> <number> <text> [cursor here 0|1]
+  local x=" " p="  "; [ "$1" = 1 ] && x="*"; [ "${4:-0}" = 1 ] && p="> "
+  out "${p}[$x] $(printf '%2s' "$2"). $3" "${4:-0}"
+}
+tell() { if [ "$KEYS" = 1 ]; then MSG="$*"; else say "$*"; fi; }
+pick_row() { # pick_row <m:module | d:tool>: tick or untick it
+  local m
+  case "$1" in
+    m:*) m=${1#m:}
+      if in_list "$m" "$WITHOUT" || in_list "$m" "$PREV"; then tell "$m is fixed (installed already, or --without)."
+      else SEL=$(toggle "$m" "$SEL"); fi ;;
+    d:*) OFF=$(toggle "${1#d:}" "$OFF") ;;
+  esac
 }
 menu() {
-  local n m d b rows note on tok pick
+  local n m d b rows note on tok pick key rest cur=1 total here
+  tty_open
+  # A real terminal gets arrow keys; a pipe or file of answers gets typed row numbers.
+  if [ -n "${CLAUDE_KIT_KEYS:-}" ] || [ -t 3 ]; then
+    KEYS=1
+    COLS=$(stty size <"$TTY" 2>/dev/null | awk '{print $2}'); case "$COLS" in ''|*[!0-9]*|0) COLS=${COLUMNS:-80} ;; esac
+  fi
   while :; do
     choose; needed; rows="" n=0
-    say ""; say "claude-kit setup. [*] = will be installed. core (CLAUDE.md habits, statusline, hooks, skills) is always installed."
-    say "Modules:"
+    # Redraw in place: back up over the lines drawn last time.
+    [ "$KEYS" = 1 ] && [ "$SHOWN" -gt 0 ] && printf '\033[%dA\033[J' "$SHOWN" >>"$TTY_OUT"
+    SHOWN=0
+    out ""; out "claude-kit setup. [*] = will be installed. core (CLAUDE.md habits, statusline, hooks, skills) is always installed."
+    [ "$KEYS" = 1 ] && out "Up/Down move, Space or Enter tick/untick. Choose Continue and press Enter when done. q quits."
+    out "Modules:"
     for m in $ORDER; do
-      [ "$m" = core ] && continue; n=$((n + 1)); rows="$rows m:$m"; note="" on=0
+      [ "$m" = core ] && continue; n=$((n + 1)); rows="$rows m:$m"; note="" on=0 here=0
       in_list "$m" "$CHOSEN" && on=1
+      [ "$KEYS" = 1 ] && [ "$cur" = "$n" ] && here=1
       if in_list "$m" "$WITHOUT"; then note=" (--without)"; elif in_list "$m" "$PREV"; then note=" (installed)"; fi
-      row $on $n "$m$note - $(conf "$m" ABOUT)"
+      row $on $n "$m$note - $(conf "$m" ABOUT)" $here
     done
-    [ -n "$NEEDED" ] && say "Software your selection needs:"
+    [ -n "$NEEDED" ] && out "Software your selection needs:"
     for d in $NEEDED; do
-      b=${d%%:*}; n=$((n + 1)); rows="$rows d:$b"; on=1; in_list "$b" "$OFF" && on=0
+      b=${d%%:*}; n=$((n + 1)); rows="$rows d:$b"; on=1; here=0; in_list "$b" "$OFF" && on=0
       case "$NEEDED" in *brew:*) in_list brew "$OFF" && on=0 ;; esac
-      if [ "$b" = brew ]; then row $on $n "Homebrew - installs the tools below (may ask for your password)"
-      else row $on $n "$b - brew install ${d#*:}"; fi
+      [ "$KEYS" = 1 ] && [ "$cur" = "$n" ] && here=1
+      if [ "$b" = brew ]; then row $on $n "Homebrew - installs the tools below (may ask for your password)" $here
+      else row $on $n "$b - brew install ${d#*:}" $here; fi
     done
+    total=$n
+    if [ "$KEYS" = 1 ]; then
+      [ "$cur" -gt $((total + 1)) ] && cur=$((total + 1))
+      if [ "$cur" = $((total + 1)) ]; then out "> Continue" 1; else out "  Continue"; fi
+      [ -n "$MSG" ] && { out "$MSG"; MSG=""; }
+      IFS= read -rsn1 key <&3 || { say "Input ended. Cancelled, nothing changed."; exit 0; }
+      case "$key" in
+        "$(printf '\033')") IFS= read -rsn2 -t 1 rest <&3 || rest=""
+          case "$rest" in '[A') cur=$((cur - 1)) ;; '[B') cur=$((cur + 1)) ;; esac ;;
+        k) cur=$((cur - 1)) ;;
+        j) cur=$((cur + 1)) ;;
+        q|Q) echo "Cancelled. Nothing changed."; exit 0 ;;
+        ' '|'') if [ "$cur" -gt "$total" ]; then return 0; fi
+          set -f
+          # shellcheck disable=SC2086
+          pick=$(printf '%s\n' $rows | awk -v n="$cur" 'NR == n')
+          set +f
+          pick_row "$pick" ;;
+      esac
+      [ "$cur" -lt 1 ] && cur=$((total + 1))
+      [ "$cur" -gt $((total + 1)) ] && cur=1
+      continue
+    fi
     tty_read "Type numbers to tick/untick, Enter to continue, q to quit: " || { say "Input ended. Cancelled, nothing changed."; exit 0; }
     [ -z "$REPLY" ] && return 0
     case "$REPLY" in q|Q) echo "Cancelled. Nothing changed."; exit 0 ;; esac
     set -f
-    for tok in $(printf '%s' "$REPLY" | tr ',' ' '); do
-      # shellcheck disable=SC2086
-      # shellcheck disable=SC2086
+    for tok in $(printf '%s\n' "$REPLY" | tr ',' ' '); do
       # shellcheck disable=SC2086
       pick=$(printf '%s\n' $rows | awk -v n="$tok" 'n ~ /^[0-9]+$/ && NR == n + 0')
       case "$pick" in
-        m:*) m=${pick#m:}
-          if in_list "$m" "$WITHOUT" || in_list "$m" "$PREV"; then say "$m is fixed (installed already, or --without)."
-          else SEL=$(toggle "$m" "$SEL"); fi ;;
-        d:*) OFF=$(toggle "${pick#d:}" "$OFF") ;;
+        m:*|d:*) pick_row "$pick" ;;
         *) say "'$tok' is not a row number." ;;
       esac
     done

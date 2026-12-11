@@ -6,7 +6,7 @@ A curated Claude Code setup for macOS: working habits in `CLAUDE.md`, a rate-lim
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash
 ```
 
-Read the script before you pipe it to bash. In a terminal it first shows a checklist: `[*]` marks what will be installed, including any missing software your selection needs (Homebrew itself, jq, Node, Ollama, Docker Desktop, and so on). Type row numbers to tick or untick, then Enter. Next it lists the exact planned changes and asks "Apply these changes?" (Enter = yes). Say no and nothing is written to `~/.claude` (software ticked in the checklist is installed before that question and stays). Your files are backed up before anything changes. Re-running is safe: it only does what is still missing. Non-interactive (no prompts, no confirmation):
+Read the script before you pipe it to bash. In a terminal it first shows a checklist: `[*]` marks what will be installed, including any missing software your selection needs (Homebrew itself, jq, Node, Ollama, Docker Desktop, and so on). Move with the up/down arrows, press Space or Enter to tick or untick a row, then choose Continue (without a terminal you type row numbers instead). Next it lists the exact planned changes and asks "Apply these changes?" (Enter = yes). Say no and nothing is written to `~/.claude` (software ticked in the checklist is installed before that question and stays). Your files are backed up before anything changes. Re-running is safe: it only does what is still missing. Non-interactive (no prompts, no confirmation):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash -s -- --yes --modules rtk,memory
