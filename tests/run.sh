@@ -16,7 +16,7 @@ check() { if eval "$1"; then ok; else bad "$2"; fi; }
 BASEPATH=$PATH
 new_home() {
   HOME=$(mktemp -d); export HOME
-  mkdir -p "$HOME/shim" "$HOME/Apps/1Password.app"; printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/op"; chmod +x "$HOME/shim/op"
+  mkdir -p "$HOME/shim" "$HOME/Apps"; printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/bw"; chmod +x "$HOME/shim/bw"
   PATH="$HOME/shim:$BASEPATH"; export CLAUDE_KIT_APPS="$HOME/Apps"
 }
 install() { perl -e 'alarm 60; exec @ARGV' "$KIT/install.sh" "$@" >"$HOME/.out" 2>&1; }
@@ -317,7 +317,7 @@ t_confirm_without_locked() {
 
 # Fake toolchain on a minimal PATH so the host's brew/ollama/node never leak into a test.
 fake() { printf '#!/bin/sh\n%s\n' "$2" >"$HOME/bin/$1"; chmod +x "$HOME/bin/$1"; }
-sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; ln -sf "$HOME/shim/op" "$HOME/bin/op"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
+sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; ln -sf "$HOME/shim/bw" "$HOME/bin/bw"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
 fake_brew() { fake brew 'echo "$@" >>"$HOME/brew.log"; if [ "$1" = install ]; then printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/$2"; chmod +x "$HOME/bin/$2"; fi'; }
 
 t_dep_row_installs() {
@@ -609,65 +609,67 @@ test -- -t x" ]' "runs npm, forwarding args: $(cat "$HOME/npm.log")"
   PATH=$OLDP
 }
 
-# 1Password helper: a fake op whose resolved secrets are "pw-<vault>/<item>/<field>".
-fake_op() {
-  fake op 'echo "$@" >>"$HOME/op.log"
-[ -e "$HOME/signedout" ] && { echo "[ERROR] not signed in" >&2; exit 1; }
-[ "$1" = run ] || exit 1
-shift; [ "$1" = -- ] && shift
-for v in $(env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=op:\/\/.*/\1/p"); do eval "r=\${$v}"; export "$v=pw-${r#op://}"; done
-exec "$@"'
-  fake yarn 'echo "${TOKEN-}|${OTHER-}" >"$HOME/seen"; echo "$@" >"$HOME/yarn.argv"; exit "${YARN_RC:-0}"'
+# Bitwarden helper: a fake bw whose secrets are "pw-<item>:<field>"; it needs BW_SESSION like the real one.
+fake_bw() {
+  fake bw 'echo "$@" >>"$HOME/bw.log"
+[ "$1" = get ] || exit 1
+[ -n "${BW_SESSION-}" ] || { echo "Vault is locked." >&2; exit 1; }
+[ "$3" = missing ] && { echo "Not found." >&2; exit 1; }
+[ "$3" = blank ] && exit 0
+printf "pw-%s:%s\n" "$3" "$2"'
+  fake yarn 'echo "${TOKEN-}|${OTHER-}" >"$HOME/seen"; echo "${BW_SESSION-}" >"$HOME/seen.session"; echo "$@" >"$HOME/yarn.argv"; exit "${YARN_RC:-0}"'
 }
 WS() { "$KIT/modules/secrets/bin/with-secret.sh" "$@"; }
+S=sess-4f9a
 
 t_with_secret() {
-  sandbox; fake_op
-  out=$(WS TOKEN=op://Private/npm/credential -- yarn build 2>&1); rc=$?
-  check '[ $rc = 0 ] && [ "$(cat "$HOME/seen")" = "pw-Private/npm/credential|" ] && [ "$(cat "$HOME/yarn.argv")" = build ]' "the command gets the secret: $out"
+  sandbox; fake_bw
+  out=$(BW_SESSION=$S WS TOKEN=bw://npm -- yarn build 2>&1); rc=$?
+  check '[ $rc = 0 ] && [ "$(cat "$HOME/seen")" = "pw-npm:password|" ] && [ "$(cat "$HOME/yarn.argv")" = build ]' "the command gets the secret: $out"
   check '[ -z "$out" ] && [ -z "${TOKEN:-}" ]' "nothing printed, caller environment untouched"
-  check '[ "$(cat "$HOME/op.log")" = "run -- yarn build" ]' "op run with masking left on, secret not in any argument"
-  check '[ -z "$(grep -rl "pw-Private/npm" "$HOME" 2>/dev/null | grep -v "$HOME/seen")" ]' "secret written nowhere else"
-  WS TOKEN=op://v/a/b OTHER=op://v/c/d -- yarn x >/dev/null 2>&1; check '[ "$(cat "$HOME/seen")" = "pw-v/a/b|pw-v/c/d" ]' "two secrets"
-  YARN_RC=3 WS TOKEN=op://v/a/b -- yarn x >/dev/null 2>&1; check '[ $? = 3 ]' "exit code of the command kept"
-  rm -f "$HOME/seen"; touch "$HOME/signedout"
-  out=$(WS TOKEN=op://v/a/b -- yarn x 2>&1); check '[ $? != 0 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "not signed in"' "signed out: error shown, command not run"
-  rm "$HOME/signedout"
-  for bad in "TOKEN=op://a/b/c yarn x" "1BAD=op://a/b/c -- yarn" "A-B=op://a/b/c -- yarn" "TOKEN=plain -- yarn" "TOKEN=op:// -- yarn" "TOKEN=op://a -- yarn" "TOKEN=op://a/b -- yarn" "PATH=op://a/b/c -- yarn" "IFS=op://a/b/c -- yarn" "BASH_ENV=op://a/b/c -- yarn" "NODE_OPTIONS=op://a/b/c -- yarn" "LD_PRELOAD=op://a/b/c -- yarn" "DYLD_X=op://a/b/c -- yarn" "OP_SERVICE_ACCOUNT_TOKEN=op://a/b/c -- yarn" "TOKEN= -- yarn" "TOKEN=op://a/b/c --" "-- yarn"; do
+  check '[ "$(cat "$HOME/bw.log")" = "get password npm --nointeraction" ]' "one bw get, no prompt, secret and session not in any argument"
+  check '[ -z "$(cat "$HOME/seen.session")" ]' "the vault session key is not handed to the command"
+  check '[ -z "$(grep -rl "pw-npm" "$HOME" 2>/dev/null | grep -v "$HOME/seen$")" ] && [ -z "$(grep -rl "$S" "$HOME" 2>/dev/null)" ]' "secret and session written nowhere"
+  BW_SESSION=$S WS TOKEN="bw://My Item#username" OTHER=bw://b#totp -- yarn x >/dev/null 2>&1
+  check '[ "$(cat "$HOME/seen")" = "pw-My Item:username|pw-b:totp" ]' "item names with spaces, #field, two secrets"
+  BW_SESSION=$S YARN_RC=3 WS TOKEN=bw://a -- yarn x >/dev/null 2>&1; check '[ $? = 3 ]' "exit code of the command kept"
+  rm -f "$HOME/seen"
+  out=$(WS TOKEN=bw://a -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "bw unlock"' "locked: says how to unlock, command not run"
+  out=$(BW_SESSION=$S WS TOKEN=bw://missing -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "Not found"' "unreadable item: error shown, command not run"
+  out=$(BW_SESSION=$S WS TOKEN=bw://blank -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "empty secret: command not run"
+  BW_SESSION=$S WS TOKEN=bw://a OTHER=bw://missing -- yarn x >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "second secret fails: command not run at all"
+  for bad in "TOKEN=bw://a yarn x" "1BAD=bw://a -- yarn" "A-B=bw://a -- yarn" "TOKEN=plain -- yarn" "TOKEN=bw:// -- yarn" "TOKEN=bw://-x -- yarn" "TOKEN=bw://a#bogus -- yarn" "TOKEN=bw://a# -- yarn" "PATH=bw://a -- yarn" "IFS=bw://a -- yarn" "BASH_ENV=bw://a -- yarn" "NODE_OPTIONS=bw://a -- yarn" "LD_PRELOAD=bw://a -- yarn" "DYLD_X=bw://a -- yarn" "BW_SESSION=bw://a -- yarn" "BW_CLIENTSECRET=bw://a -- yarn" "TOKEN= -- yarn" "TOKEN=bw://a --" "-- yarn"; do
     # shellcheck disable=SC2086
-    WS $bad >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "rejected: $bad"
+    BW_SESSION=$S WS $bad >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "rejected: $bad"
   done
-  rm "$HOME/bin/op"; out=$(WS TOKEN=op://a/b/c -- yarn x 2>&1); check '[ $? != 0 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q 1password-cli' "no op: says what to install"
+  rm "$HOME/bin/bw"; out=$(BW_SESSION=$S WS TOKEN=bw://a -- yarn x 2>&1); check '[ $? != 0 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q bitwarden-cli' "no bw: says what to install"
   PATH=$OLDP
 }
 
 t_secrets_hook() {
-  sandbox; fake_op; fake_brew; mkdir -p "$HOME/Apps/1Password.app"; export CLAUDE_KIT_APPS="$HOME/Apps"
+  sandbox; fake_bw; fake_brew
   install --yes --modules enforcers,secrets; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
   hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
-  for c in "op read op://a/b/c" "op item get x --reveal" "op inject -i f" "op run -- env" "op document get x" "/opt/homebrew/bin/op read x" 'echo $(op read op://a/b/c)' "cd x && op read y" "op run --no-masking -- x" "with-secret A=op://a/b/c -- env" "with-secret A=op://a/b/c -- printenv A" "op --account x read op://a/b/c" "op --cache=false item get x" "op signin --raw" "op item share x" "op service-account create x" "true | with-secret A=op://a/b/c -- env" "/usr/local/bin/with-secret A=op://a/b/c -- /usr/bin/env" "with-secret A=op://a/b/c -- bash -c 'echo \$A'" "with-secret A=op://a/b/c -- python3 -c x" "with-secret A=op://a/b/c -- node -e x" "with-secret A=op://a/b/c -- tee f"; do
+  for c in "bw get password x" "bw get item x" "bw get totp x" "bw list items" "bw export" "bw unlock --raw" "bw login" "bw serve" "/opt/homebrew/bin/bw get password x" 'echo $(bw get password x)' "cd x && bw get password y" "bw --session abc status" "bw --nointeraction get password x" "with-secret A=bw://a -- env" "with-secret A=bw://a -- printenv A" "true | with-secret A=bw://a -- env" "/usr/local/bin/with-secret A=bw://a -- /usr/bin/env" "with-secret A=bw://a -- bash -c 'echo \$A'" "with-secret A=bw://a -- python3 -c x" "with-secret A=bw://a -- node -e x" "with-secret A=bw://a -- tee f"; do
     check 'hook "$c" | grep -q deny' "denied: $c"
   done
-  for c in "op whoami" "op signin" "op vault list" "op item list" "with-secret A=op://a/b/c -- yarn build" "with-secret A=op://a/b/c -- bash deploy.sh" "git stop run x"; do
+  for c in "bw status" "bw lock" "bw sync" "bw --version" "with-secret A=bw://a -- yarn build" "with-secret A=bw://a -- bash deploy.sh" "git stop run x"; do
     check '! hook "$c" | grep -q deny' "allowed: $c"
   done
-  rm "$HOME/.local/bin/with-secret"; check 'hook "op read op://a/b/c" | grep -q deny' "rules apply even if with-secret is not on PATH"
-  export CLAUDE_KIT_APPS=/nonexistent; PATH=$OLDP
+  rm "$HOME/.local/bin/with-secret"; check 'hook "bw get password x" | grep -q deny' "rules apply even if with-secret is not on PATH"
+  PATH=$OLDP
 }
 
 t_secrets_dep_row() {
-  sandbox; rm "$HOME/bin/op"; rm -rf "$HOME/Apps/1Password.app"  # neither the CLI nor the app is there yet
+  sandbox; rm "$HOME/bin/bw"  # the CLI is not there yet
   fake brew 'echo "$@" >>"$HOME/brew.log"
 case "$2" in
-  1password-cli) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/op"; chmod +x "$HOME/bin/op" ;;
-  1password) mkdir -p "$CLAUDE_KIT_APPS/1Password.app" ;;
+  bitwarden-cli) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/bw"; chmod +x "$HOME/bin/bw" ;;
 esac'
-  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty" && grep -q "\[\*\] 14\. .*1Password.app.*brew install 1password$" "$HOME/.pre-tty"' "CLI and desktop app each have a checked row: $(tail -3 "$HOME/.out")"
-  check 'grep -qx "install 1password-cli" "$HOME/brew.log" && grep -qx "install 1password" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "both installed, helper linked"
+  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. bw.*brew install bitwarden-cli" "$HOME/.pre-tty" && ! grep -q "14\. " "$HOME/.pre-tty"' "the CLI has one checked row and nothing else is needed: $(tail -3 "$HOME/.out")"
+  check 'grep -qx "install bitwarden-cli" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "installed, helper linked"
   : >"$HOME/brew.log"; ia '\n'; check '[ $? = 0 ] && [ ! -s "$HOME/brew.log" ] && grep -q "Nothing to change" "$HOME/.out"' "second run installs nothing"
-  rm -rf "$HOME/Apps/1Password.app"; : >"$HOME/brew.log"; ia '\ny\n'
-  check 'grep -qx "install 1password" "$HOME/brew.log" && ! grep -q "install 1password-cli" "$HOME/brew.log"' "app removed: only the app is reinstalled"
-  export CLAUDE_KIT_APPS=/nonexistent; PATH=$OLDP
+  PATH=$OLDP
 }
 
 # Arrow-key menu: keystrokes come from a file (CLAUDE_KIT_KEYS forces key mode without a terminal).

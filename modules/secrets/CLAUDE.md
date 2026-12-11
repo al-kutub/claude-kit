@@ -1,7 +1,7 @@
 ## Secrets (installed)
 
-Never read a secret yourself: no `op read`, `op item get`, `op inject` or `op run`, and never put a secret in a command line, file or reply. When a command needs one, run it through the helper, which gives the secret to that one command's environment only:
+Never read a secret yourself: no `bw get`, `bw list`, `bw export`, `bw unlock` or `bw login`, and never put a secret or the `BW_SESSION` key in a command line, file or reply. When a command needs one, run it through the helper, which gives the secret to that one command's environment only:
 
-`with-secret VAR=op://<vault>/<item>/<field> -- <command>` (for example `with-secret NPM_TOKEN=op://Private/npm/credential -- yarn publish`)
+`with-secret VAR=bw://<item name or id>[#field] -- <command>` (for example `with-secret NPM_TOKEN=bw://npm-registry -- yarn publish`; field is password by default, or username, totp, notes, uri)
 
-If it fails to sign in, ask the user to unlock 1Password (Touch ID prompt in the app). Do not run `env`, `printenv` or `echo` through it.
+If it says the vault is locked, ask the user to run `export BW_SESSION=$(bw unlock --raw)` in their terminal and restart claude from it. Do not run `env`, `printenv` or `echo` through the helper: Bitwarden does not mask output.
