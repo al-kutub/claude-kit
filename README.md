@@ -35,6 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | chrome-devtools | off | chrome-devtools-mcp plugin | |
 | plugins-extra | off | commit-commands, feature-dev, TypeScript + C# LSPs plugins | |
 | dotfiles-autocommit | off | Auto-commits edits under `~/.claude` if it is a git repo (uses your git identity) | git |
+| secrets | off | Installs 1Password (app and CLI; sign in and turn on Settings > Developer > Integrate with 1Password CLI) and `with-secret VAR=op://vault/item/field -- <command>`: the secret reaches that one command's environment only (masked if printed, never in arguments or files). With the enforcers module the hook also blocks raw `op read` / `op item get` and similar. A guard rail, not a sandbox: a long-running command's environment can be read with `ps eww`, and Claude can still edit the rules | 1password-cli |
 
 Missing tools: each gets its own row in the checklist. Untick one (or use `--yes`, which never installs software) and the modules needing it are skipped, with the reason.
 

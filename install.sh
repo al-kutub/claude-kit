@@ -34,7 +34,7 @@ KIT=$(cd "$(dirname "$SRC")" && pwd)
 # shellcheck source=lib/common.sh
 . "$KIT/lib/common.sh"
 
-ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit"
+ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit secrets"
 WANT="" WITHOUT="" YES=0 DRY=0
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; printf '\nModules:\n'; for m in $ORDER; do printf '  %-20s %s\n' "$m" "$(conf "$m" ABOUT)"; done; }
 # shellcheck disable=SC1090
@@ -70,7 +70,8 @@ if [ -n "$PREV" ]; then SEL="$PREV"
 else SEL=""; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && SEL="$SEL $m"; done
 fi
 for m in $WANT; do case " $SEL " in *" $m "*) ;; *) SEL="$SEL $m" ;; esac; done
-missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; command -v "$b" >/dev/null || out="$out $b"; done; printf '%s' "${out# }"; }
+have() { case "$1" in /*) [ -e "$1" ] ;; *) command -v "$1" >/dev/null ;; esac; } # a /path is an app, anything else a command
+missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; have "$b" || out="$out $b"; done; printf '%s' "${out# }"; }
 choose() { # CHOSEN from SEL; previously installed modules stay (removing one = uninstall + reinstall)
   local m; for m in $PREV; do in_list "$m" "$SEL" || SEL="$SEL $m"; done
   CHOSEN=""; for m in $ORDER; do in_list "$m" "$SEL" && ! { in_list "$m" "$WITHOUT" && [ "$m" != core ]; } && CHOSEN="$CHOSEN $m"; done
