@@ -7,7 +7,7 @@ KIT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
 PASS=0 FAIL=0 FAILED=""
 export CLAUDE_KIT_SKIP_CLI=1 CLAUDE_KIT_TTY=/nonexistent/tty
-export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false CLAUDE_KIT_DOCKER_BIN=/nonexistent DOCKER_SETTLE=1
+export CLAUDE_KIT_BREW_DIRS="" CLAUDE_KIT_BREW_INSTALL=false CLAUDE_KIT_DOCKER_BIN=/nonexistent CLAUDE_KIT_APPS=/nonexistent DOCKER_SETTLE=1
 
 ok()   { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
@@ -637,7 +637,7 @@ t_with_secret() {
 }
 
 t_secrets_hook() {
-  sandbox; fake_op; fake_brew
+  sandbox; fake_op; fake_brew; mkdir -p "$HOME/Apps/1Password.app"; export CLAUDE_KIT_APPS="$HOME/Apps"
   install --yes --modules enforcers,secrets; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
   hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
   for c in "op read op://a/b/c" "op item get x --reveal" "op inject -i f" "op run -- env" "op document get x" "/opt/homebrew/bin/op read x" 'echo $(op read op://a/b/c)' "cd x && op read y" "op run --no-masking -- x" "with-secret A=op://a/b/c -- env" "with-secret A=op://a/b/c -- printenv A" "op --account x read op://a/b/c" "op --cache=false item get x" "op signin --raw" "op item share x" "op service-account create x" "true | with-secret A=op://a/b/c -- env" "/usr/local/bin/with-secret A=op://a/b/c -- /usr/bin/env" "with-secret A=op://a/b/c -- bash -c 'echo \$A'" "with-secret A=op://a/b/c -- python3 -c x" "with-secret A=op://a/b/c -- node -e x" "with-secret A=op://a/b/c -- tee f"; do
@@ -647,14 +647,22 @@ t_secrets_hook() {
     check '! hook "$c" | grep -q deny' "allowed: $c"
   done
   rm "$HOME/.local/bin/with-secret"; check 'hook "op read op://a/b/c" | grep -q deny' "rules apply even if with-secret is not on PATH"
-  PATH=$OLDP
+  export CLAUDE_KIT_APPS=/nonexistent; PATH=$OLDP
 }
 
 t_secrets_dep_row() {
-  sandbox; fake brew 'echo "$@" >>"$HOME/brew.log"; printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/op"; chmod +x "$HOME/bin/op"'
-  ia '12\n\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty"' "op has its own checked row: $(tail -3 "$HOME/.out")"
-  check 'grep -qx "install 1password-cli" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "1password-cli installed, helper linked"
-  PATH=$OLDP
+  sandbox; export CLAUDE_KIT_APPS="$HOME/Apps"
+  fake brew 'echo "$@" >>"$HOME/brew.log"
+case "$2" in
+  1password-cli) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/op"; chmod +x "$HOME/bin/op" ;;
+  1password) mkdir -p "$CLAUDE_KIT_APPS/1Password.app" ;;
+esac'
+  ia '12\n\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty" && grep -q "\[\*\] 14\. .*1Password.app.*brew install 1password$" "$HOME/.pre-tty"' "CLI and desktop app each have a checked row: $(tail -3 "$HOME/.out")"
+  check 'grep -qx "install 1password-cli" "$HOME/brew.log" && grep -qx "install 1password" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "both installed, helper linked"
+  : >"$HOME/brew.log"; ia '\n'; check '[ $? = 0 ] && [ ! -s "$HOME/brew.log" ] && grep -q "Nothing to change" "$HOME/.out"' "second run installs nothing"
+  rm -rf "$HOME/Apps/1Password.app"; : >"$HOME/brew.log"; ia '\ny\n'
+  check 'grep -qx "install 1password" "$HOME/brew.log" && ! grep -q "install 1password-cli" "$HOME/brew.log"' "app removed: only the app is reinstalled"
+  export CLAUDE_KIT_APPS=/nonexistent; PATH=$OLDP
 }
 
 t_images_all_pinned() {
