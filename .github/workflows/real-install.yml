@@ -20,7 +20,7 @@ jobs:
         run: |
           printf '6 8\n\ny\n' > "$RUNNER_TEMP/answers"
           env PATH=/usr/bin:/bin:/usr/sbin:/sbin CLAUDE_KIT_TTY="$RUNNER_TEMP/answers" CLAUDE_KIT_TTY_OUT=/dev/stdout \
-            DOCKER_WAIT=30 /bin/bash ./install.sh
+            DOCKER_WAIT=30 /bin/bash ./install.sh --without secrets
       - name: a new login shell finds everything
         run: |
           env -i HOME="$HOME" /bin/zsh -lc 'brew --version && uv --version && node --version && docker --version'
@@ -29,5 +29,5 @@ jobs:
         run: |
           printf '\ny\n' > "$RUNNER_TEMP/answers"
           env -i HOME="$HOME" CLAUDE_KIT_TTY="$RUNNER_TEMP/answers" CLAUDE_KIT_TTY_OUT=/dev/stdout DOCKER_WAIT=30 \
-            /bin/zsh -lc './install.sh' | tee out
+            /bin/zsh -lc './install.sh --without secrets' | tee out
           ! grep -q "^Installing " out

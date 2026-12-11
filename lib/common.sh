@@ -21,9 +21,9 @@ TTY_OUT="${CLAUDE_KIT_TTY_OUT:-$TTY}"
 have_tty() { { : <"$TTY"; } 2>/dev/null; }
 say() { printf '%s\n' "$*" >>"$TTY_OUT"; }
 # Opened once on fd 3 so a scripted answers file is read line by line.
+tty_open() { have_tty && { [ -n "${TTY_OPEN:-}" ] || { exec 3<"$TTY"; TTY_OPEN=1; }; }; }
 tty_read() { # tty_read <prompt> -> $REPLY; 1 on EOF
-  have_tty || return 1
-  [ -n "${TTY_OPEN:-}" ] || { exec 3<"$TTY"; TTY_OPEN=1; }
+  tty_open || return 1
   printf '%s' "$1" >>"$TTY_OUT"; read -r REPLY <&3
 }
 # ask "<question>" [default y|n] -> 0 on yes. Re-asks on junk; no tty or EOF -> no (safe).

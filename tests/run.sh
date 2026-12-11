@@ -13,7 +13,12 @@ ok()   { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
 check() { if eval "$1"; then ok; else bad "$2"; fi; }
 
-new_home() { HOME=$(mktemp -d); export HOME; }
+BASEPATH=$PATH
+new_home() {
+  HOME=$(mktemp -d); export HOME
+  mkdir -p "$HOME/shim" "$HOME/Apps/1Password.app"; printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/op"; chmod +x "$HOME/shim/op"
+  PATH="$HOME/shim:$BASEPATH"; export CLAUDE_KIT_APPS="$HOME/Apps"
+}
 install() { perl -e 'alarm 60; exec @ARGV' "$KIT/install.sh" "$@" >"$HOME/.out" 2>&1; }
 uninstall() { "$KIT/uninstall.sh" "$@" >"$HOME/.out" 2>&1; }
 # Tree fingerprint of HOME, ignoring backups and test scratch files.
@@ -312,7 +317,7 @@ t_confirm_without_locked() {
 
 # Fake toolchain on a minimal PATH so the host's brew/ollama/node never leak into a test.
 fake() { printf '#!/bin/sh\n%s\n' "$2" >"$HOME/bin/$1"; chmod +x "$HOME/bin/$1"; }
-sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
+sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; ln -sf "$HOME/shim/op" "$HOME/bin/op"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
 fake_brew() { fake brew 'echo "$@" >>"$HOME/brew.log"; if [ "$1" = install ]; then printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/$2"; chmod +x "$HOME/bin/$2"; fi'; }
 
 t_dep_row_installs() {
@@ -651,18 +656,84 @@ t_secrets_hook() {
 }
 
 t_secrets_dep_row() {
-  sandbox; export CLAUDE_KIT_APPS="$HOME/Apps"
+  sandbox; rm "$HOME/bin/op"; rm -rf "$HOME/Apps/1Password.app"  # neither the CLI nor the app is there yet
   fake brew 'echo "$@" >>"$HOME/brew.log"
 case "$2" in
   1password-cli) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/op"; chmod +x "$HOME/bin/op" ;;
   1password) mkdir -p "$CLAUDE_KIT_APPS/1Password.app" ;;
 esac'
-  ia '12\n\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty" && grep -q "\[\*\] 14\. .*1Password.app.*brew install 1password$" "$HOME/.pre-tty"' "CLI and desktop app each have a checked row: $(tail -3 "$HOME/.out")"
+  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty" && grep -q "\[\*\] 14\. .*1Password.app.*brew install 1password$" "$HOME/.pre-tty"' "CLI and desktop app each have a checked row: $(tail -3 "$HOME/.out")"
   check 'grep -qx "install 1password-cli" "$HOME/brew.log" && grep -qx "install 1password" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "both installed, helper linked"
   : >"$HOME/brew.log"; ia '\n'; check '[ $? = 0 ] && [ ! -s "$HOME/brew.log" ] && grep -q "Nothing to change" "$HOME/.out"' "second run installs nothing"
   rm -rf "$HOME/Apps/1Password.app"; : >"$HOME/brew.log"; ia '\ny\n'
   check 'grep -qx "install 1password" "$HOME/brew.log" && ! grep -q "install 1password-cli" "$HOME/brew.log"' "app removed: only the app is reinstalled"
   export CLAUDE_KIT_APPS=/nonexistent; PATH=$OLDP
+}
+
+# Arrow-key menu: keystrokes come from a file (CLAUDE_KIT_KEYS forces key mode without a terminal).
+# U/D = up/down arrows. Row 1 enforcers, 5 memory, 12 secrets; Up from row 1 wraps to the Continue row.
+U='\033[A'; D='\033[B'
+ik() { printf '%b' "$1" >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"; CLAUDE_KIT_KEYS=1 CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install; }
+
+t_secrets_default() {
+  ia '\ny\n'; check 'grep -q "\[\*\] 12\. secrets" "$HOME/.pre-tty" && [ -L "$HOME/.local/bin/with-secret" ]' "secrets is ticked and installed by default: $(tail -3 "$HOME/.out")"
+  ia '\n'; check 'grep -q "secrets (installed)" "$HOME/.pre-tty"' "and stays installed on a re-run"
+}
+
+t_arrow_menu_defaults() {
+  sandbox; fake_brew
+  ik "$U\n\n"; check '[ $? = 0 ] && [ -L "$HOME/.claude/hooks/git-guard.sh" ] && [ -L "$HOME/.local/bin/with-secret" ]' "Up wraps to Continue, Enter accepts the defaults: $(tail -3 "$HOME/.out")"
+  check 'grep -q "> .*Continue" "$HOME/.pre-tty" && grep -q "Space or Enter" "$HOME/.pre-tty"' "cursor row and hint shown"
+  PATH=$OLDP
+}
+
+t_arrow_menu_toggles() {
+  sandbox; fake_brew
+  ik "jjjj kkkk$U\n\n"; check '[ $? = 0 ] && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ] && grep -qx "install ollama" "$HOME/brew.log"' "j moves, Space ticks memory (and its dependency): $(tail -3 "$HOME/.out")"
+  rm -rf "$HOME/.claude" "$HOME/brew.log"
+  ik "$D$D$D$D\nkkkk$U\n\n"; check '[ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "Down arrows move, Enter on a row ticks it: $(tail -3 "$HOME/.out")"
+  rm -rf "$HOME/.claude"
+  ik " $U\n\n"; check '[ $? = 0 ] && [ ! -e "$HOME/.claude/hooks/git-guard.sh" ] && [ -L "$HOME/.claude/hooks/statusline.sh" ]' "Space unticks a default module"
+  PATH=$OLDP
+}
+
+t_arrow_menu_fixed_and_cancel() {
+  sandbox; fake_brew
+  ik "$U\n\n"; H0=$(tree_hash)
+  ik " $U\n\n"; check '[ "$(tree_hash)" = "$H0" ] && grep -q "installed already" "$HOME/.pre-tty"' "an installed module cannot be unticked, and says why"
+  rm -rf "$HOME/.claude" "$HOME/.local" "$HOME/.claude-backups"; H0=$(tree_hash)
+  ik 'q'; check '[ $? = 0 ] && [ "$(tree_hash)" = "$H0" ]' "q cancels, nothing written"
+  ik ''; check '[ $? = 0 ] && [ "$(tree_hash)" = "$H0" ] && grep -q "Input ended" "$HOME/.pre-tty"' "keys ran out: cancelled, no loop"
+  PATH=$OLDP
+}
+
+t_arrow_menu_fits_width() {
+  sandbox; fake_brew
+  COLUMNS=50 ik "$U\n\n"; check '! grep -q "asks before Opus" "$HOME/.pre-tty"' "rows are cut to the terminal width, so redraws stay aligned"
+  PATH=$OLDP
+}
+
+t_declined_default_not_forced_on_rerun() {
+  sandbox; fake_brew
+  install --yes --without secrets; check '[ ! -e "$HOME/.local/bin/with-secret" ]' "declined on the first run"
+  install --yes; check '[ $? = 0 ] && [ ! -e "$HOME/.local/bin/with-secret" ]' "a --yes re-run does not install what was declined: $(tail -3 "$HOME/.out")"
+  ia '\n'; check 'grep -q "\[\*\] 12\. secrets" "$HOME/.pre-tty"' "an interactive re-run offers it ticked again"
+  PATH=$OLDP
+}
+
+t_arrow_menu_scrolls_in_a_short_terminal() {
+  sandbox; fake_brew
+  LINES=14 ik "jjjjjjjjjq"
+  last=$(perl -0777 -ne '@f = split /\e\[\d+A\e\[J/; print $f[-1]' "$HOME/.pre-tty")
+  check 'printf "%s" "$last" | grep -q "> .*10\. plugins-extra"' "the cursor row stays on screen"
+  check '! printf "%s" "$last" | grep -q " 1\. enforcers" && [ "$(printf "%s\n" "$last" | wc -l | tr -d " ")" -le 13 ]' "a frame is shorter than the terminal: $(printf "%s\n" "$last" | wc -l)"
+  PATH=$OLDP
+}
+
+t_arrow_menu_application_mode_arrows() {
+  sandbox; fake_brew
+  ik '\033OB\033OB\033OB\033OB kkkk\033OA\n\n'; check '[ $? = 0 ] && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "ESC O A/B arrows work too: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
 }
 
 t_images_all_pinned() {
@@ -694,7 +765,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row secrets_default arrow_menu_defaults arrow_menu_toggles arrow_menu_fixed_and_cancel arrow_menu_fits_width declined_default_not_forced_on_rerun arrow_menu_scrolls_in_a_short_terminal arrow_menu_application_mode_arrows images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
