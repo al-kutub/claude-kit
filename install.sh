@@ -34,7 +34,7 @@ KIT=$(cd "$(dirname "$SRC")" && pwd)
 # shellcheck source=lib/common.sh
 . "$KIT/lib/common.sh"
 
-ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit"
+ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit secrets"
 WANT="" WITHOUT="" YES=0 DRY=0
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; printf '\nModules:\n'; for m in $ORDER; do printf '  %-20s %s\n' "$m" "$(conf "$m" ABOUT)"; done; }
 # shellcheck disable=SC1090

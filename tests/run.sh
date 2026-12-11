@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installer + hook scenarios, each in a throwaway HOME. Usage: tests/run.sh [name-filter]
 # Checks are single-quoted strings eval-ed later, on purpose.
-# shellcheck disable=SC2016,SC2034,SC2012
+# shellcheck disable=SC2016,SC2034,SC2012,SC2329
 set -u
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER="${1:-}"
@@ -255,8 +255,8 @@ t_leak_grep() {
 # Interactive runs: answers come from a file read line by line (CLAUDE_KIT_TTY), prompts go to a log.
 ia() { printf '%b' "$1" >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"; CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install; }
 
-# Menu input, one line per round: numbers toggle a row, Enter confirms. Rows 1-11 are the optional
-# modules in install order (1 enforcers, 3 pnpm, 5 memory); missing dependencies follow from 12.
+# Menu input, one line per round: numbers toggle a row, Enter confirms. Rows 1-12 are the optional
+# modules in install order (1 enforcers, 3 pnpm, 5 memory); missing dependencies follow from 13.
 t_confirm_apply() {
   ia '\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
   check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ -L "$HOME/.claude/hooks/git-guard.sh" ]' "defaults installed: core + enforcers"
@@ -318,14 +318,14 @@ fake_brew() { fake brew 'echo "$@" >>"$HOME/brew.log"; if [ "$1" = install ]; th
 t_dep_row_installs() {
   sandbox; fake_brew
   ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
-  check 'grep -q "\[\*\] 12\. ollama.*brew install ollama" "$HOME/.pre-tty"' "missing dependency has its own checked row"
+  check 'grep -q "\[\*\] 13\. ollama.*brew install ollama" "$HOME/.pre-tty"' "missing dependency has its own checked row"
   check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "dependency installed, module installed"
   PATH=$OLDP
 }
 
 t_dep_row_unchecked() {
   sandbox; fake_brew
-  ia '5\n12\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  ia '5\n13\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
   check '[ ! -e "$HOME/brew.log" ] && [ ! -e "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "unchecked dependency: no brew, module skipped"
   check 'grep -q "memory (needs ollama)" "$HOME/.out"' "says why"
   PATH=$OLDP
@@ -335,7 +335,7 @@ t_homebrew_itself_installed() {
   sandbox; fake_brew; mv "$HOME/bin/brew" "$HOME/brew.later"
   export CLAUDE_KIT_BREW_INSTALL='mv "$HOME/brew.later" "$HOME/bin/brew"'
   ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
-  check 'grep -q "\[\*\] 12\. Homebrew" "$HOME/.pre-tty"' "Homebrew has its own row"
+  check 'grep -q "\[\*\] 13\. Homebrew" "$HOME/.pre-tty"' "Homebrew has its own row"
   check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "brew, then the tool, then the module"
   export CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
 }
@@ -401,7 +401,7 @@ t_cancel_and_dry_run_never_call_cli() {
 
 t_unticked_homebrew_unticks_tools() {
   sandbox
-  ia '5\n12\n\ny\n'; check 'awk "/\[ \] 13\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
+  ia '5\n13\n\ny\n'; check 'awk "/\[ \] 14\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
   PATH=$OLDP
 }
 
@@ -604,6 +604,59 @@ test -- -t x" ]' "runs npm, forwarding args: $(cat "$HOME/npm.log")"
   PATH=$OLDP
 }
 
+# 1Password helper: a fake op whose resolved secrets are "pw-<vault>/<item>/<field>".
+fake_op() {
+  fake op 'echo "$@" >>"$HOME/op.log"
+[ -e "$HOME/signedout" ] && { echo "[ERROR] not signed in" >&2; exit 1; }
+[ "$1" = run ] || exit 1
+shift; [ "$1" = -- ] && shift
+for v in $(env | sed -n "s/^\([A-Za-z_][A-Za-z0-9_]*\)=op:\/\/.*/\1/p"); do eval "r=\${$v}"; export "$v=pw-${r#op://}"; done
+exec "$@"'
+  fake yarn 'echo "${TOKEN-}|${OTHER-}" >"$HOME/seen"; echo "$@" >"$HOME/yarn.argv"; exit "${YARN_RC:-0}"'
+}
+WS() { "$KIT/modules/secrets/bin/with-secret.sh" "$@"; }
+
+t_with_secret() {
+  sandbox; fake_op
+  out=$(WS TOKEN=op://Private/npm/credential -- yarn build 2>&1); rc=$?
+  check '[ $rc = 0 ] && [ "$(cat "$HOME/seen")" = "pw-Private/npm/credential|" ] && [ "$(cat "$HOME/yarn.argv")" = build ]' "the command gets the secret: $out"
+  check '[ -z "$out" ] && [ -z "${TOKEN:-}" ]' "nothing printed, caller environment untouched"
+  check '[ "$(cat "$HOME/op.log")" = "run -- yarn build" ]' "op run with masking left on, secret not in any argument"
+  check '[ -z "$(grep -rl "pw-Private/npm" "$HOME" 2>/dev/null | grep -v "$HOME/seen")" ]' "secret written nowhere else"
+  WS TOKEN=op://v/a/b OTHER=op://v/c/d -- yarn x >/dev/null 2>&1; check '[ "$(cat "$HOME/seen")" = "pw-v/a/b|pw-v/c/d" ]' "two secrets"
+  YARN_RC=3 WS TOKEN=op://v/a/b -- yarn x >/dev/null 2>&1; check '[ $? = 3 ]' "exit code of the command kept"
+  rm -f "$HOME/seen"; touch "$HOME/signedout"
+  out=$(WS TOKEN=op://v/a/b -- yarn x 2>&1); check '[ $? != 0 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "not signed in"' "signed out: error shown, command not run"
+  rm "$HOME/signedout"
+  for bad in "TOKEN=op://a/b/c yarn x" "1BAD=op://a/b/c -- yarn" "A-B=op://a/b/c -- yarn" "TOKEN=plain -- yarn" "TOKEN=op:// -- yarn" "TOKEN=op://a -- yarn" "TOKEN=op://a/b -- yarn" "PATH=op://a/b/c -- yarn" "IFS=op://a/b/c -- yarn" "BASH_ENV=op://a/b/c -- yarn" "NODE_OPTIONS=op://a/b/c -- yarn" "LD_PRELOAD=op://a/b/c -- yarn" "DYLD_X=op://a/b/c -- yarn" "OP_SERVICE_ACCOUNT_TOKEN=op://a/b/c -- yarn" "TOKEN= -- yarn" "TOKEN=op://a/b/c --" "-- yarn"; do
+    # shellcheck disable=SC2086
+    WS $bad >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "rejected: $bad"
+  done
+  rm "$HOME/bin/op"; out=$(WS TOKEN=op://a/b/c -- yarn x 2>&1); check '[ $? != 0 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q 1password-cli' "no op: says what to install"
+  PATH=$OLDP
+}
+
+t_secrets_hook() {
+  sandbox; fake_op; fake_brew
+  install --yes --modules enforcers,secrets; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
+  hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
+  for c in "op read op://a/b/c" "op item get x --reveal" "op inject -i f" "op run -- env" "op document get x" "/opt/homebrew/bin/op read x" 'echo $(op read op://a/b/c)' "cd x && op read y" "op run --no-masking -- x" "with-secret A=op://a/b/c -- env" "with-secret A=op://a/b/c -- printenv A" "op --account x read op://a/b/c" "op --cache=false item get x" "op signin --raw" "op item share x" "op service-account create x" "true | with-secret A=op://a/b/c -- env" "/usr/local/bin/with-secret A=op://a/b/c -- /usr/bin/env" "with-secret A=op://a/b/c -- bash -c 'echo \$A'" "with-secret A=op://a/b/c -- python3 -c x" "with-secret A=op://a/b/c -- node -e x" "with-secret A=op://a/b/c -- tee f"; do
+    check 'hook "$c" | grep -q deny' "denied: $c"
+  done
+  for c in "op whoami" "op signin" "op vault list" "op item list" "with-secret A=op://a/b/c -- yarn build" "with-secret A=op://a/b/c -- bash deploy.sh" "git stop run x"; do
+    check '! hook "$c" | grep -q deny' "allowed: $c"
+  done
+  rm "$HOME/.local/bin/with-secret"; check 'hook "op read op://a/b/c" | grep -q deny' "rules apply even if with-secret is not on PATH"
+  PATH=$OLDP
+}
+
+t_secrets_dep_row() {
+  sandbox; fake brew 'echo "$@" >>"$HOME/brew.log"; printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/op"; chmod +x "$HOME/bin/op"'
+  ia '12\n\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 13\. op.*brew install 1password-cli" "$HOME/.pre-tty"' "op has its own checked row: $(tail -3 "$HOME/.out")"
+  check 'grep -qx "install 1password-cli" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "1password-cli installed, helper linked"
+  PATH=$OLDP
+}
+
 t_images_all_pinned() {
   F="$KIT/modules/firecrawl-local/docker-compose.yaml"
   check '[ "$(grep -c "image:" "$F")" = "$(grep -c "image:.*@sha256:" "$F")" ]' "every image pinned by digest"
@@ -633,7 +686,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
