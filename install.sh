@@ -66,7 +66,12 @@ check_settings
 # ---- choose modules ----
 PREV=$(manifest_lines module | cut -f2 | tr '\n' ' ')
 # Start from the defaults plus what an earlier run installed; --modules adds, --without removes.
-SEL="$PREV"; for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && ! in_list "$m" "$SEL" && SEL="$SEL $m"; done
+INTERACTIVE=0; [ $YES = 0 ] && have_tty && INTERACTIVE=1
+# Defaults are on for a first run and in the menu; a --yes re-run must not install what the user declined.
+SEL="$PREV"
+if [ -z "$PREV" ] || [ $INTERACTIVE = 1 ]; then
+  for m in $ORDER; do [ "$(conf "$m" DEFAULT)" = 1 ] && ! in_list "$m" "$SEL" && SEL="$SEL $m"; done
+fi
 for m in $WANT; do case " $SEL " in *" $m "*) ;; *) SEL="$SEL $m" ;; esac; done
 have() { case "$1" in /*) [ -e "$1" ] ;; *) command -v "$1" >/dev/null ;; esac; } # a /path is an app, anything else a command
 missing_for() { local d b out=""; for d in $(conf "$1" DEPS); do b=${d%%:*}; have "$b" || out="$out $b"; done; printf '%s' "${out# }"; }
@@ -75,7 +80,6 @@ choose() { # CHOSEN from SEL; previously installed modules stay (removing one = 
   CHOSEN=""; for m in $ORDER; do in_list "$m" "$SEL" && ! { in_list "$m" "$WITHOUT" && [ "$m" != core ]; } && CHOSEN="$CHOSEN $m"; done
   return 0
 }
-INTERACTIVE=0; [ $YES = 0 ] && have_tty && INTERACTIVE=1
 
 # Homebrew installed but not on PATH yet (fresh install): appended, so the user's PATH still wins.
 brew_path() {
@@ -122,16 +126,36 @@ pick_row() { # pick_row <m:module | d:tool>: tick or untick it
     d:*) OFF=$(toggle "${1#d:}" "$OFF") ;;
   esac
 }
+screen_size() { # sets ROWS and COLS: the terminal, else $LINES/$COLUMNS, else 24x80
+  local sz; sz=$(stty size <"$TTY" 2>/dev/null) || sz=""
+  ROWS=${sz% *}; COLS=${sz#* }
+  case "$ROWS" in ''|*[!0-9]*|0) ROWS=${LINES:-24} ;; esac
+  case "$COLS" in ''|*[!0-9]*|0) COLS=${COLUMNS:-80} ;; esac
+}
 menu() {
-  local n m d b rows note on tok pick key rest cur=1 total here
+  local n m d b rows note on tok pick key rest cur=1 total here top=1 win last cc
   tty_open
   # A real terminal gets arrow keys; a pipe or file of answers gets typed row numbers.
   if [ -n "${CLAUDE_KIT_KEYS:-}" ] || [ -t 3 ]; then
     KEYS=1
-    COLS=$(stty size <"$TTY" 2>/dev/null | awk '{print $2}'); case "$COLS" in ''|*[!0-9]*|0) COLS=${COLUMNS:-80} ;; esac
+    # Ctrl-C inside a silent read would leave the terminal without echo.
+    trap 'stty echo icanon <&3 2>/dev/null; exit 130' INT TERM
   fi
   while :; do
     choose; needed; rows="" n=0
+    # shellcheck disable=SC2086
+    total=$(( $(printf '%s\n' $ORDER | awk 'END {print NR - 1}') + $(printf '%s\n' $NEEDED | awk 'NF {c++} END {print c + 0}') ))
+    win=$total; top=1
+    if [ "$KEYS" = 1 ]; then
+      screen_size
+      # Show only a window of rows when the list is taller than the screen, so a frame always fits.
+      win=$((ROWS - 8)); [ "$win" -lt 3 ] && win=3; [ "$win" -gt "$total" ] && win=$total
+      cc=$cur; [ "$cc" -gt "$total" ] && cc=$total
+      [ "$cc" -lt "${TOP:-1}" ] && TOP=$cc
+      [ "$cc" -ge $(( ${TOP:-1} + win )) ] && TOP=$((cc - win + 1))
+      [ "${TOP:-1}" -gt $((total - win + 1)) ] && TOP=$((total - win + 1))
+      top=${TOP:-1}
+    fi
     # Redraw in place: back up over the lines drawn last time.
     [ "$KEYS" = 1 ] && [ "$SHOWN" -gt 0 ] && printf '\033[%dA\033[J' "$SHOWN" >>"$TTY_OUT"
     SHOWN=0
@@ -143,29 +167,30 @@ menu() {
       in_list "$m" "$CHOSEN" && on=1
       [ "$KEYS" = 1 ] && [ "$cur" = "$n" ] && here=1
       if in_list "$m" "$WITHOUT"; then note=" (--without)"; elif in_list "$m" "$PREV"; then note=" (installed)"; fi
-      row $on $n "$m$note - $(conf "$m" ABOUT)" $here
+      if [ "$n" -ge "$top" ] && [ "$n" -lt $((top + win)) ]; then row $on $n "$m$note - $(conf "$m" ABOUT)" $here; fi
     done
     [ -n "$NEEDED" ] && out "Software your selection needs:"
     for d in $NEEDED; do
       b=${d%%:*}; n=$((n + 1)); rows="$rows d:$b"; on=1; here=0; in_list "$b" "$OFF" && on=0
       case "$NEEDED" in *brew:*) in_list brew "$OFF" && on=0 ;; esac
       [ "$KEYS" = 1 ] && [ "$cur" = "$n" ] && here=1
+      [ "$n" -ge "$top" ] && [ "$n" -lt $((top + win)) ] || continue
       if [ "$b" = brew ]; then row $on $n "Homebrew - installs the tools below (may ask for your password)" $here
       else row $on $n "$b - brew install ${d#*:}" $here; fi
     done
-    total=$n
     if [ "$KEYS" = 1 ]; then
       [ "$cur" -gt $((total + 1)) ] && cur=$((total + 1))
-      if [ "$cur" = $((total + 1)) ]; then out "> Continue" 1; else out "  Continue"; fi
+      last=""; [ "$win" -lt "$total" ] && last=" (rows $top-$((top + win - 1)) of $total)"
+      if [ "$cur" = $((total + 1)) ]; then out "> Continue$last" 1; else out "  Continue$last"; fi
       [ -n "$MSG" ] && { out "$MSG"; MSG=""; }
       IFS= read -rsn1 key <&3 || { say "Input ended. Cancelled, nothing changed."; exit 0; }
       case "$key" in
         "$(printf '\033')") IFS= read -rsn2 -t 1 rest <&3 || rest=""
-          case "$rest" in '[A') cur=$((cur - 1)) ;; '[B') cur=$((cur + 1)) ;; esac ;;
+          case "$rest" in '[A'|OA) cur=$((cur - 1)) ;; '[B'|OB) cur=$((cur + 1)) ;; esac ;;
         k) cur=$((cur - 1)) ;;
         j) cur=$((cur + 1)) ;;
         q|Q) echo "Cancelled. Nothing changed."; exit 0 ;;
-        ' '|'') if [ "$cur" -gt "$total" ]; then return 0; fi
+        ' '|'') if [ "$cur" -gt "$total" ]; then trap - INT TERM; return 0; fi
           set -f
           # shellcheck disable=SC2086
           pick=$(printf '%s\n' $rows | awk -v n="$cur" 'NR == n')

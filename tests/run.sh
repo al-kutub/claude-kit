@@ -713,6 +713,29 @@ t_arrow_menu_fits_width() {
   PATH=$OLDP
 }
 
+t_declined_default_not_forced_on_rerun() {
+  sandbox; fake_brew
+  install --yes --without secrets; check '[ ! -e "$HOME/.local/bin/with-secret" ]' "declined on the first run"
+  install --yes; check '[ $? = 0 ] && [ ! -e "$HOME/.local/bin/with-secret" ]' "a --yes re-run does not install what was declined: $(tail -3 "$HOME/.out")"
+  ia '\n'; check 'grep -q "\[\*\] 12\. secrets" "$HOME/.pre-tty"' "an interactive re-run offers it ticked again"
+  PATH=$OLDP
+}
+
+t_arrow_menu_scrolls_in_a_short_terminal() {
+  sandbox; fake_brew
+  LINES=14 ik "jjjjjjjjjq"
+  last=$(perl -0777 -ne '@f = split /\e\[\d+A\e\[J/; print $f[-1]' "$HOME/.pre-tty")
+  check 'printf "%s" "$last" | grep -q "> .*10\. plugins-extra"' "the cursor row stays on screen"
+  check '! printf "%s" "$last" | grep -q " 1\. enforcers" && [ "$(printf "%s\n" "$last" | wc -l | tr -d " ")" -le 13 ]' "a frame is shorter than the terminal: $(printf "%s\n" "$last" | wc -l)"
+  PATH=$OLDP
+}
+
+t_arrow_menu_application_mode_arrows() {
+  sandbox; fake_brew
+  ik '\033OB\033OB\033OB\033OB kkkk\033OA\n\n'; check '[ $? = 0 ] && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "ESC O A/B arrows work too: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
+}
+
 t_images_all_pinned() {
   F="$KIT/modules/firecrawl-local/docker-compose.yaml"
   check '[ "$(grep -c "image:" "$F")" = "$(grep -c "image:.*@sha256:" "$F")" ]' "every image pinned by digest"
@@ -742,7 +765,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row secrets_default arrow_menu_defaults arrow_menu_toggles arrow_menu_fixed_and_cancel arrow_menu_fits_width images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row secrets_default arrow_menu_defaults arrow_menu_toggles arrow_menu_fixed_and_cancel arrow_menu_fits_width declined_default_not_forced_on_rerun arrow_menu_scrolls_in_a_short_terminal arrow_menu_application_mode_arrows images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
