@@ -35,7 +35,7 @@ for p in "${pairs[@]}"; do
   var=${p%%=*} ref=${p#*=}
   case "$var" in ''|[0-9]*|*[!A-Za-z0-9_]*) die "'$var' is not a valid variable name" ;; esac
   # Variables that change how a shell, runtime or bw itself behaves could turn a secret into code.
-  case "$var" in PATH|IFS|ENV|BASH_ENV|PS4|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|LD_*|DYLD_*|BW_*|BITWARDENCLI_*) die "$var cannot hold a secret" ;; esac
+  case "$var" in PATH|IFS|ENV|BASH_ENV|PS4|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|LD_*|DYLD_*|GIT_*|*_COMMAND|*ASKPASS|PAGER|*_PAGER|EDITOR|VISUAL|BROWSER|PERL5OPT|RUBYOPT|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|HOME|ZDOTDIR|SHELL|BW_*|BITWARDENCLI_*) die "$var cannot hold a secret" ;; esac
   case "$ref" in bw://?*) ;; *) die "$var must be a secret reference like bw://<item name or id>[#field]" ;; esac
   item=${ref#bw://} field=password
   case "$item" in *'#'*) field=${item##*#}; item=${item%'#'*} ;; esac
