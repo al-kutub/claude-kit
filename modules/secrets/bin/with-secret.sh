@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # with-secret - run ONE command with Bitwarden secrets in its environment, and nowhere else.
 #
 #   with-secret VAR=bw://<item name or id>[#field] [VAR=bw://... ...] -- <command> [args]
@@ -10,7 +10,11 @@
 # Each value is read with `bw get`, held in a shell variable (never an argument, a log or a file) and
 # exported to the one command. The vault session key is removed from that command's environment.
 # Unlike `op run`, bw does not hide the value if the command prints it, so never run a command that does.
-set -u
+# `bw://name` finds an item by name and fails if several match: use the item id for anything important.
+# A name that contains # needs an explicit field: bw://C#key#password.
+# -p: ignore SHELLOPTS, BASHOPTS, BASH_ENV and exported functions from the caller, which could otherwise
+# trace or hook this script and print the secret. set +x covers a trace switched on some other way.
+set -u +x
 die() { echo "with-secret: $*" >&2; exit 2; }
 
 pairs=()
@@ -37,7 +41,7 @@ for p in "${pairs[@]}"; do
   case "$item" in *'#'*) field=${item##*#}; item=${item%'#'*} ;; esac
   case "$field" in password|username|totp|notes|uri) ;; *) die "$var: field must be password, username, totp, notes or uri" ;; esac
   case "$item" in ''|-*) die "$var: bad item name" ;; esac
-  val=$(bw get "$field" "$item" --nointeraction) || die "could not read the secret for $var"
+  val=$(env -u NODE_OPTIONS bw get "$field" "$item" --nointeraction) || die "could not read the secret for $var"
   [ -n "$val" ] || die "the secret for $var is empty"
   vars+=("$var") vals+=("$val")
 done

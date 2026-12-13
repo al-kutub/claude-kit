@@ -14,6 +14,7 @@ bad()  { FAIL=$((FAIL + 1)); FAILED="$FAILED\n  $T: $1"; }
 check() { if eval "$1"; then ok; else bad "$2"; fi; }
 
 BASEPATH=$PATH
+unset BW_SESSION
 new_home() {
   HOME=$(mktemp -d); export HOME
   mkdir -p "$HOME/shim" "$HOME/Apps"; printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/bw"; chmod +x "$HOME/shim/bw"
@@ -616,6 +617,7 @@ fake_bw() {
 [ -n "${BW_SESSION-}" ] || { echo "Vault is locked." >&2; exit 1; }
 [ "$3" = missing ] && { echo "Not found." >&2; exit 1; }
 [ "$3" = blank ] && exit 0
+[ "$3" = multi ] && { printf "a\nb\n"; exit 0; }
 printf "pw-%s:%s\n" "$3" "$2"'
   fake yarn 'echo "${TOKEN-}|${OTHER-}" >"$HOME/seen"; echo "${BW_SESSION-}" >"$HOME/seen.session"; echo "$@" >"$HOME/yarn.argv"; exit "${YARN_RC:-0}"'
 }
@@ -632,6 +634,16 @@ t_with_secret() {
   check '[ -z "$(grep -rl "pw-npm" "$HOME" 2>/dev/null | grep -v "$HOME/seen$")" ] && [ -z "$(grep -rl "$S" "$HOME" 2>/dev/null)" ]' "secret and session written nowhere"
   BW_SESSION=$S WS TOKEN="bw://My Item#username" OTHER=bw://b#totp -- yarn x >/dev/null 2>&1
   check '[ "$(cat "$HOME/seen")" = "pw-My Item:username|pw-b:totp" ]' "item names with spaces, #field, two secrets"
+  BW_SESSION=$S WS TOKEN=bw://multi -- yarn x >/dev/null 2>&1; check '[ "$(cat "$HOME/seen")" = "a
+b|" ]' "a value with a newline arrives intact"
+  # The caller controls bash's environment: none of it may make the helper show the secret.
+  : >"$HOME/bashenv.sh"; printf 'export() { echo "LEAK $*" >&2; builtin export "$@"; }\n' >"$HOME/bashenv.sh"
+  out=$(env SHELLOPTS=xtrace BW_SESSION=$S "$KIT/modules/secrets/bin/with-secret.sh" TOKEN=bw://npm -- yarn x 2>&1)
+  check 'case "$out" in *pw-npm*|*LEAK*) false ;; esac' "SHELLOPTS=xtrace shows nothing: $out"
+  out=$(env BASH_ENV="$HOME/bashenv.sh" BW_SESSION=$S "$KIT/modules/secrets/bin/with-secret.sh" TOKEN=bw://npm -- yarn x 2>&1)
+  check 'case "$out" in *pw-npm*|*LEAK*) false ;; esac' "BASH_ENV is not read: $out"
+  out=$(env 'BASH_FUNC_export%%=() { echo LEAK; }' BW_SESSION=$S "$KIT/modules/secrets/bin/with-secret.sh" TOKEN=bw://npm -- yarn x 2>&1)
+  check 'case "$out" in *LEAK*) false ;; esac' "an exported function is not imported: $out"
   BW_SESSION=$S YARN_RC=3 WS TOKEN=bw://a -- yarn x >/dev/null 2>&1; check '[ $? = 3 ]' "exit code of the command kept"
   rm -f "$HOME/seen"
   out=$(WS TOKEN=bw://a -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "bw unlock"' "locked: says how to unlock, command not run"
@@ -650,10 +662,10 @@ t_secrets_hook() {
   sandbox; fake_bw; fake_brew
   install --yes --modules enforcers,secrets; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
   hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
-  for c in "bw get password x" "bw get item x" "bw get totp x" "bw list items" "bw export" "bw unlock --raw" "bw login" "bw serve" "/opt/homebrew/bin/bw get password x" 'echo $(bw get password x)' "cd x && bw get password y" "bw --session abc status" "bw --nointeraction get password x" "with-secret A=bw://a -- env" "with-secret A=bw://a -- printenv A" "true | with-secret A=bw://a -- env" "/usr/local/bin/with-secret A=bw://a -- /usr/bin/env" "with-secret A=bw://a -- bash -c 'echo \$A'" "with-secret A=bw://a -- python3 -c x" "with-secret A=bw://a -- node -e x" "with-secret A=bw://a -- tee f"; do
+  for c in "bw get password x" "bw get item x" "bw get totp x" "bw list items" "bw export" "bw unlock --raw" "bw login" "bw serve" "/opt/homebrew/bin/bw get password x" 'echo $(bw get password x)' "cd x && bw get password y" "bw --session abc status" "bw --nointeraction get password x" "with-secret A=bw://a -- env" "with-secret A=bw://a -- printenv A" "true | with-secret A=bw://a -- env" "/usr/local/bin/with-secret A=bw://a -- /usr/bin/env" "with-secret A=bw://a -- bash -c 'echo \$A'" "with-secret A=bw://a -- python3 -c x" "with-secret A=bw://a -- node -e x" "with-secret A=bw://a -- tee f" "with-secret A=bw://a -- bash -lc x" "with-secret A=bw://a -- sh -ec x" "with-secret A=bw://a -- node -p x" "with-secret A=bw://a -- node --eval x" "with-secret A=bw://a -- perl -E x" "with-secret A=bw://a -- python3.12 -c x" "with-secret A=bw://a -- yarn node -e x" "with-secret A=bw://a -- awk x" "bw delete item x" "bw edit item x" "bw create item x" "bw send x" "echo \$BW_SESSION"; do
     check 'hook "$c" | grep -q deny' "denied: $c"
   done
-  for c in "bw status" "bw lock" "bw sync" "bw --version" "with-secret A=bw://a -- yarn build" "with-secret A=bw://a -- bash deploy.sh" "git stop run x"; do
+  for c in "bw status" "bw lock" "bw sync" "bw --version" "with-secret A=bw://a -- yarn build" "with-secret A=bw://a -- bash deploy.sh" "with-secret A=bw://a -- bash deploy.sh --check" "with-secret A=bw://a -- node server.js" "git stop run x"; do
     check '! hook "$c" | grep -q deny' "allowed: $c"
   done
   rm "$HOME/.local/bin/with-secret"; check 'hook "bw get password x" | grep -q deny' "rules apply even if with-secret is not on PATH"
