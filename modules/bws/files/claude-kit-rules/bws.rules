@@ -1,7 +1,8 @@
 # binary<TAB>ERE<TAB>message (first match wins; rule skipped when binary is missing)
 # Rules follow `bws`: the risk exists whenever bws is installed, with or without the helper on PATH.
 bws	(^|[^[:alnum:]_.-])bws[[:space:]]+(.*[[:space:]])?(secret|run|project|config)([[:space:]]|$)	Never read a Secrets Manager secret directly. Run the command through 'with-bws-secret VAR=<secret-id> -- <command>'.
-bws	(^|[^[:alnum:]_.-])bws[[:space:]].*--access-token	The machine token must not appear on a command line.
-bws	(^|[^[:alnum:]_.-])with-bws-secret[[:space:]].*--[[:space:]]+([^[:space:]]*/)?(env|printenv|export|set|echo|printf|tee|cat|awk)([[:space:]]|$)	That would print or store the secret. Run the real command through 'with-bws-secret', not a command that shows the environment.
-bws	(^|[^[:alnum:]_.-])with-bws-secret[[:space:]].*--[[:space:]]+(.*[[:space:]])?([^[:space:]]*/)?(sh|bash|zsh|node|python[0-9.]*|perl|ruby)[[:space:]]+(-[A-Za-z-]+[[:space:]]+)*(-[A-Za-z]*[cepE][A-Za-z]*|--eval|--print)([[:space:]]|$)	An inline script could print or store the secret. Put it in a file and run that through 'with-bws-secret'.
-bws	BWS_ACCESS_TOKEN	The machine token must never be typed, printed or passed on a command line.
+bws	(^|[^[:alnum:]_.-])bws[[:space:]]+(.*[[:space:]])?(-t|--access-token)([[:space:]=]|$)	The machine token must not appear on a command line.
+bws	(^|[^[:alnum:]_.-])with-bws-secret[[:space:]].*--[[:space:]]+((nice|command|exec|time|nohup|xargs)[[:space:]]+)*([^[:space:]]*/)?(env|printenv|export|set|echo|printf|tee|cat|awk)([[:space:]]|$)	That would print or store the secret. Run the real command through 'with-bws-secret', not a command that shows the environment.
+bws	(^|[^[:alnum:]_.-])with-bws-secret[[:space:]].*--[[:space:]]+(.*[[:space:]])?([^[:space:]]*/)?(sh|bash|dash|ksh|fish|zsh|node|python[0-9.]*|perl|ruby)[[:space:]]+((-o[[:space:]]+[A-Za-z]+|-[A-Za-z-]+)[[:space:]]+)*(-[A-Za-z]*[cepE][A-Za-z]*|--eval|--print)([[:space:]]|$)	An inline script could print or store the secret. Put it in a file and run that through 'with-bws-secret'.
+bws	(^|[^[:alnum:]_.-])with-bws-secret[[:space:]].*--[[:space:]]+((nice|command|exec|time|nohup|xargs)[[:space:]]+)*([^[:space:]]*/)?jq[[:space:]]+(.*[[:space:]])?(env|\$ENV)([[:space:]]|$)	That would print the secret. Run the real command through 'with-bws-secret', not jq reading the environment.
+bws	BWS_[A-Z_]+	BWS_ variables (the machine token, server and config) must never be typed, printed or set on a command line.

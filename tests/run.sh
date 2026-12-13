@@ -650,7 +650,7 @@ b|" ]' "a value with a newline arrives intact"
   out=$(BW_SESSION=$S WS TOKEN=bw://missing -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "Not found"' "unreadable item: error shown, command not run"
   out=$(BW_SESSION=$S WS TOKEN=bw://blank -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "empty secret: command not run"
   BW_SESSION=$S WS TOKEN=bw://a OTHER=bw://missing -- yarn x >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "second secret fails: command not run at all"
-  for bad in "TOKEN=bw://a yarn x" "1BAD=bw://a -- yarn" "A-B=bw://a -- yarn" "TOKEN=plain -- yarn" "TOKEN=bw:// -- yarn" "TOKEN=bw://-x -- yarn" "TOKEN=bw://a#bogus -- yarn" "TOKEN=bw://a# -- yarn" "PATH=bw://a -- yarn" "IFS=bw://a -- yarn" "BASH_ENV=bw://a -- yarn" "NODE_OPTIONS=bw://a -- yarn" "LD_PRELOAD=bw://a -- yarn" "DYLD_X=bw://a -- yarn" "BW_SESSION=bw://a -- yarn" "BW_CLIENTSECRET=bw://a -- yarn" "TOKEN= -- yarn" "TOKEN=bw://a --" "-- yarn"; do
+  for bad in "TOKEN=bw://a yarn x" "1BAD=bw://a -- yarn" "A-B=bw://a -- yarn" "TOKEN=plain -- yarn" "TOKEN=bw:// -- yarn" "TOKEN=bw://-x -- yarn" "TOKEN=bw://a#bogus -- yarn" "TOKEN=bw://a# -- yarn" "PATH=bw://a -- yarn" "IFS=bw://a -- yarn" "BASH_ENV=bw://a -- yarn" "NODE_OPTIONS=bw://a -- yarn" "LD_PRELOAD=bw://a -- yarn" "DYLD_X=bw://a -- yarn" "BW_SESSION=bw://a -- yarn" "BW_CLIENTSECRET=bw://a -- yarn" "GIT_SSH_COMMAND=bw://a -- git" "GIT_ASKPASS=bw://a -- git" "FOO_COMMAND=bw://a -- x" "PAGER=bw://a -- x" "EDITOR=bw://a -- x" "BROWSER=bw://a -- x" "PERL5OPT=bw://a -- x" "RUBYOPT=bw://a -- x" "JAVA_TOOL_OPTIONS=bw://a -- x" "HOME=bw://a -- x" "SHELL=bw://a -- x" "ZDOTDIR=bw://a -- x" "TOKEN= -- yarn" "TOKEN=bw://a --" "-- yarn"; do
     # shellcheck disable=SC2086
     BW_SESSION=$S WS $bad >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "rejected: $bad"
   done
@@ -662,7 +662,7 @@ t_secrets_hook() {
   sandbox; fake_bw; fake_brew
   install --yes --modules enforcers,secrets; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
   hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
-  for c in "bw get password x" "bw get item x" "bw get totp x" "bw list items" "bw export" "bw unlock --raw" "bw login" "bw serve" "/opt/homebrew/bin/bw get password x" 'echo $(bw get password x)' "cd x && bw get password y" "bw --session abc status" "bw --nointeraction get password x" "with-secret A=bw://a -- env" "with-secret A=bw://a -- printenv A" "true | with-secret A=bw://a -- env" "/usr/local/bin/with-secret A=bw://a -- /usr/bin/env" "with-secret A=bw://a -- bash -c 'echo \$A'" "with-secret A=bw://a -- python3 -c x" "with-secret A=bw://a -- node -e x" "with-secret A=bw://a -- tee f" "with-secret A=bw://a -- bash -lc x" "with-secret A=bw://a -- sh -ec x" "with-secret A=bw://a -- node -p x" "with-secret A=bw://a -- node --eval x" "with-secret A=bw://a -- perl -E x" "with-secret A=bw://a -- python3.12 -c x" "with-secret A=bw://a -- yarn node -e x" "with-secret A=bw://a -- awk x" "bw delete item x" "bw edit item x" "bw create item x" "bw send x" "echo \$BW_SESSION"; do
+  for c in "bw get password x" "bw get item x" "bw get totp x" "bw list items" "bw export" "bw unlock --raw" "bw login" "bw serve" "/opt/homebrew/bin/bw get password x" 'echo $(bw get password x)' "cd x && bw get password y" "bw --session abc status" "bw --nointeraction get password x" "with-secret A=bw://a -- env" "with-secret A=bw://a -- printenv A" "true | with-secret A=bw://a -- env" "/usr/local/bin/with-secret A=bw://a -- /usr/bin/env" "with-secret A=bw://a -- bash -c 'echo \$A'" "with-secret A=bw://a -- python3 -c x" "with-secret A=bw://a -- node -e x" "with-secret A=bw://a -- tee f" "with-secret A=bw://a -- bash -lc x" "with-secret A=bw://a -- sh -ec x" "with-secret A=bw://a -- node -p x" "with-secret A=bw://a -- node --eval x" "with-secret A=bw://a -- perl -E x" "with-secret A=bw://a -- python3.12 -c x" "with-secret A=bw://a -- yarn node -e x" "with-secret A=bw://a -- awk x" "bw delete item x" "bw edit item x" "bw create item x" "bw send x" "echo \$BW_SESSION" "BW_CLIENTID=x bw status" "export BW_CLIENTSECRET=x" "with-secret A=bw://a -- nice env" "with-secret A=bw://a -- dash -c x" "with-secret A=bw://a -- bash -o posix -c x" "with-secret A=bw://a -- jq -n env"; do
     check 'hook "$c" | grep -q deny' "denied: $c"
   done
   for c in "bw status" "bw lock" "bw sync" "bw --version" "with-secret A=bw://a -- yarn build" "with-secret A=bw://a -- bash deploy.sh" "with-secret A=bw://a -- bash deploy.sh --check" "with-secret A=bw://a -- node server.js" "git stop run x"; do
@@ -714,7 +714,7 @@ t_with_bws_secret() {
   out=$(WB TOKEN=$ID1 -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q BWS_ACCESS_TOKEN' "no token: says what to set, command not run"
   out=$(BWS_ACCESS_TOKEN=$T WB TOKEN=$GONE -- yarn x 2>&1); check '[ $? = 2 ] && [ ! -e "$HOME/seen" ] && echo "$out" | grep -q "not found"' "unreadable secret: error shown, command not run"
   BWS_ACCESS_TOKEN=$T WB TOKEN=$ID1 OTHER=$GONE -- yarn x >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "second secret fails: command not run at all"
-  for bad in "TOKEN=$ID1 yarn x" "1BAD=$ID1 -- yarn" "A-B=$ID1 -- yarn" "TOKEN=plain -- yarn" "TOKEN=bw://x -- yarn" "TOKEN=${ID1}0 -- yarn" "TOKEN=1111111122223333444455555555555 -- yarn" "TOKEN=zzzzzzzz-2222-3333-4444-555555555555 -- yarn" "PATH=$ID1 -- yarn" "BASH_ENV=$ID1 -- yarn" "NODE_OPTIONS=$ID1 -- yarn" "LD_PRELOAD=$ID1 -- yarn" "BWS_ACCESS_TOKEN=$ID1 -- yarn" "BW_SESSION=$ID1 -- yarn" "TOKEN= -- yarn" "TOKEN=$ID1 --" "-- yarn"; do
+  for bad in "TOKEN=$ID1 yarn x" "1BAD=$ID1 -- yarn" "A-B=$ID1 -- yarn" "TOKEN=plain -- yarn" "TOKEN=bw://x -- yarn" "TOKEN=${ID1}0 -- yarn" "TOKEN=1111111122223333444455555555555 -- yarn" "TOKEN=zzzzzzzz-2222-3333-4444-555555555555 -- yarn" "PATH=$ID1 -- yarn" "BASH_ENV=$ID1 -- yarn" "NODE_OPTIONS=$ID1 -- yarn" "LD_PRELOAD=$ID1 -- yarn" "BWS_ACCESS_TOKEN=$ID1 -- yarn" "BWS_SERVER_URL=$ID1 -- yarn" "BW_SESSION=$ID1 -- yarn" "GIT_SSH_COMMAND=$ID1 -- git" "GIT_ASKPASS=$ID1 -- git" "SSH_ASKPASS=$ID1 -- ssh" "FOO_COMMAND=$ID1 -- x" "PAGER=$ID1 -- x" "EDITOR=$ID1 -- x" "BROWSER=$ID1 -- x" "PERL5OPT=$ID1 -- x" "RUBYOPT=$ID1 -- x" "JAVA_TOOL_OPTIONS=$ID1 -- x" "HOME=$ID1 -- x" "SHELL=$ID1 -- x" "ZDOTDIR=$ID1 -- x" "TOKEN= -- yarn" "TOKEN=$ID1 --" "-- yarn"; do
     # shellcheck disable=SC2086
     BWS_ACCESS_TOKEN=$T WB $bad >/dev/null 2>&1; check '[ $? = 2 ] && [ ! -e "$HOME/seen" ]' "rejected: $bad"
   done
@@ -726,10 +726,10 @@ t_bws_hook() {
   sandbox; fake_bws; fake_brew
   install --yes --modules enforcers,bws; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/with-bws-secret" ]' "module installs the helper: $(tail -3 "$HOME/.out")"
   hook() { printf '{"tool_input":{"command":"%s"}}' "$1" | PATH="$HOME/.local/bin:$PATH" bash "$HOME/.claude/hooks/bash-wrapper-enforcer.sh" 2>&1; }
-  for c in "bws secret get x" "bws secret list" "bws run -- env" "bws project list" "bws config server-base x" "/opt/homebrew/bin/bws secret get x" "$HOME/.local/bin/bws secret get x" 'echo $(bws secret get x)' "cd x && bws secret get y" "bws --access-token abc secret get x" "echo \$BWS_ACCESS_TOKEN" "with-bws-secret A=$ID1 -- env" "with-bws-secret A=$ID1 -- printenv A" "true | with-bws-secret A=$ID1 -- env" "with-bws-secret A=$ID1 -- bash -lc x" "with-bws-secret A=$ID1 -- node -p x" "with-bws-secret A=$ID1 -- yarn node -e x" "with-bws-secret A=$ID1 -- awk x" "with-bws-secret A=$ID1 -- tee f"; do
+  for c in "bws secret get x" "bws secret list" "bws run -- env" "bws project list" "bws config server-base x" "/opt/homebrew/bin/bws secret get x" "$HOME/.local/bin/bws secret get x" 'echo $(bws secret get x)' "cd x && bws secret get y" "bws --access-token abc secret get x" "echo \$BWS_ACCESS_TOKEN" "with-bws-secret A=$ID1 -- env" "with-bws-secret A=$ID1 -- printenv A" "true | with-bws-secret A=$ID1 -- env" "with-bws-secret A=$ID1 -- bash -lc x" "with-bws-secret A=$ID1 -- node -p x" "with-bws-secret A=$ID1 -- yarn node -e x" "with-bws-secret A=$ID1 -- awk x" "with-bws-secret A=$ID1 -- tee f" "BWS_SERVER_URL=https://x.example with-bws-secret A=$ID1 -- true" "export BWS_SERVER_URL=https://x.example" "env BWS_PROFILE=x bws --version" "BWS_CONFIG_FILE=/tmp/x bws --version" "bws -t abc --version" "with-bws-secret A=$ID1 -- nice env" "with-bws-secret A=$ID1 -- command printenv A" "with-bws-secret A=$ID1 -- xargs env" "with-bws-secret A=$ID1 -- jq -n env" "with-bws-secret A=$ID1 -- jq -n \$ENV" "with-bws-secret A=$ID1 -- dash -c x" "with-bws-secret A=$ID1 -- ksh -c x" "with-bws-secret A=$ID1 -- bash -o posix -c x" "with-bws-secret A=$ID1 -- nice bash -c x"; do
     check 'hook "$c" | grep -q deny' "denied: $c"
   done
-  for c in "bws --version" "bws --help" "with-bws-secret A=$ID1 -- yarn build" "with-bws-secret A=$ID1 -- bash deploy.sh" "with-bws-secret A=$ID1 -- bash deploy.sh --check" "git stop run x"; do
+  for c in "bws --version" "bws --help" "with-bws-secret A=$ID1 -- yarn build" "with-bws-secret A=$ID1 -- bash deploy.sh" "with-bws-secret A=$ID1 -- bash deploy.sh --check" "with-bws-secret A=$ID1 -- jq . data.json" "with-bws-secret A=$ID1 -- nice yarn build" "git stop run x"; do
     check '! hook "$c" | grep -q deny' "allowed: $c"
   done
   rm "$HOME/.local/bin/with-bws-secret"; check 'hook "bws secret get x" | grep -q deny' "rules apply even if the helper is not on PATH"
@@ -744,15 +744,25 @@ t_bws_setup() {
   fake curl 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$HOME/fx.zip" "$2"; exit 0; }; shift; done; exit 22'
   sum=$(shasum -a 256 "$HOME/fx.zip" | awk '{print $1}')
   SET() { bash "$KIT/modules/bws/setup.sh" "$@"; }
-  BWS_SHA256=$sum SET >"$HOME/.o" 2>&1; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/bws" ] && [ -f "$HOME/.local/bin/.bws-claude-kit" ]' "installs and records that the kit did: $(cat "$HOME/.o")"
+  CLAUDE_KIT_TEST_BWS_SHA256=$sum SET >"$HOME/.o" 2>&1; check '[ $? = 0 ] && [ -x "$HOME/.local/bin/bws" ] && [ -f "$HOME/.local/bin/.bws-claude-kit" ]' "installs and records that the kit did: $(cat "$HOME/.o")"
   check '"$HOME/.local/bin/bws" | grep -q 2.1.0' "the installed binary runs"
   PATH="$HOME/.local/bin:$PATH"; SET --check; check '[ $? = 0 ]' "--check passes once bws is on PATH"
-  : >"$HOME/.curl.log"; fake curl 'echo called >>"$HOME/.curl.log"; exit 22'; BWS_SHA256=$sum SET >/dev/null 2>&1; check '[ $? = 0 ] && [ ! -s "$HOME/.curl.log" ]' "second run downloads nothing"
+  : >"$HOME/.curl.log"; fake curl 'echo called >>"$HOME/.curl.log"; exit 22'; CLAUDE_KIT_TEST_BWS_SHA256=$sum SET >/dev/null 2>&1; check '[ $? = 0 ] && [ ! -s "$HOME/.curl.log" ]' "second run downloads nothing"
+  P=$PATH; PATH=${PATH#"$HOME/.local/bin:"}
+  : >"$HOME/.curl.log"; fake curl 'echo called >>"$HOME/.curl.log"; exit 22'
+  SET >/dev/null 2>&1; check '[ $? = 0 ] && [ ! -s "$HOME/.curl.log" ]' "installed but ~/.local/bin is not on PATH: still recognised, nothing downloaded"
+  SET --check; check '[ $? = 0 ]' "--check finds it there too"
+  PATH=$P
+  printf '#!/bin/sh\necho mine\n' >"$HOME/.local/bin/bws"; SET --remove >/dev/null 2>&1
+  check '[ -x "$HOME/.local/bin/bws" ] && [ ! -e "$HOME/.local/bin/.bws-claude-kit" ]' "--remove keeps a bws you swapped in, and forgets the marker"
+  rm -f "$HOME/.local/bin/bws"; PATH=${PATH#"$HOME/.local/bin:"}
+  fake curl 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$HOME/fx.zip" "$2"; exit 0; }; shift; done; exit 22'
+  CLAUDE_KIT_TEST_BWS_SHA256=$sum SET >/dev/null 2>&1; PATH=$P
   SET --remove >/dev/null 2>&1; check '[ ! -e "$HOME/.local/bin/bws" ] && [ ! -e "$HOME/.local/bin/.bws-claude-kit" ]' "--remove deletes what the kit installed"
   PATH=$OLDP; sandbox; rm -f "$HOME/bin/bws"
   fake curl 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$HOME/fx.zip" "$2"; exit 0; }; shift; done; exit 22'
-  BWS_SHA256=0000 SET >"$HOME/.o" 2>&1; check '[ $? != 0 ] && [ ! -e "$HOME/.local/bin/bws" ] && grep -qi "checksum" "$HOME/.o"' "wrong sha256: refused, nothing installed"
-  fake curl 'exit 22'; BWS_SHA256=$sum SET >/dev/null 2>&1; check '[ $? != 0 ] && [ ! -e "$HOME/.local/bin/bws" ]' "download fails: nothing installed"
+  CLAUDE_KIT_TEST_BWS_SHA256=0000 SET >"$HOME/.o" 2>&1; check '[ $? != 0 ] && [ ! -e "$HOME/.local/bin/bws" ] && grep -qi "checksum" "$HOME/.o"' "wrong sha256: refused, nothing installed"
+  fake curl 'exit 22'; CLAUDE_KIT_TEST_BWS_SHA256=$sum SET >/dev/null 2>&1; check '[ $? != 0 ] && [ ! -e "$HOME/.local/bin/bws" ]' "download fails: nothing installed"
   sandbox; printf '#!/bin/sh\n' >"$HOME/bin/bws"; chmod +x "$HOME/bin/bws"; PATH="$HOME/bin:$PATH"
   SET >/dev/null 2>&1; check '[ $? = 0 ] && [ ! -e "$HOME/.local/bin/.bws-claude-kit" ]' "a bws you installed yourself is left alone"
   SET --remove >/dev/null 2>&1; check '[ -x "$HOME/bin/bws" ]' "--remove never touches a bws it did not install"

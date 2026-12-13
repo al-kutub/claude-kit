@@ -34,11 +34,14 @@ violation_for() {
   done
 }
 
-# Check every segment of a && / || / ; chain. Leading VAR=val prefixes are stripped.
+# Check every segment of a && / || / ; chain, with and without its leading VAR=val prefixes.
 while IFS= read -r SEG; do
-  SEG=$(printf '%s\n' "$SEG" | sed -E 's/^[[:space:]]+//; s/^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)+//')
+  RAW=$(printf '%s\n' "$SEG" | sed -E 's/^[[:space:]]+//')
+  SEG=$(printf '%s\n' "$RAW" | sed -E 's/^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+[[:space:]]+)+//')
   [ -z "$SEG" ] && continue
   MSG=$(violation_for "$SEG")
+  # The stripped prefix can carry the risk too (BWS_SERVER_URL=... before a helper).
+  [ -z "$MSG" ] && [ "$RAW" != "$SEG" ] && MSG=$(violation_for "$RAW")
   [ -n "$MSG" ] && deny "$MSG"
   if printf '%s\n' "$SEG" | grep -qE '^rtk[[:space:]]+proxy[[:space:]]+'; then
     INNER=$(printf '%s\n' "$SEG" | sed -E 's/^rtk[[:space:]]+proxy[[:space:]]+//')
