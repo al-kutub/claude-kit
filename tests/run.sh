@@ -17,7 +17,8 @@ BASEPATH=$PATH
 unset BW_SESSION BWS_ACCESS_TOKEN
 new_home() {
   HOME=$(mktemp -d); export HOME
-  mkdir -p "$HOME/shim" "$HOME/Apps"; printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/bw"; chmod +x "$HOME/shim/bw"
+  mkdir -p "$HOME/shim" "$HOME/Apps"; for x in bw gh; do printf '#!/bin/sh\nexit 0\n' >"$HOME/shim/$x"; chmod +x "$HOME/shim/$x"; done
+  printf '[user]\n\tname = Test User\n\temail = test@example.com\n' >"$HOME/.gitconfig" # identity already set: the install does not ask
   PATH="$HOME/shim:$BASEPATH"; export CLAUDE_KIT_APPS="$HOME/Apps"
 }
 install() { perl -e 'alarm 60; exec @ARGV' "$KIT/install.sh" "$@" >"$HOME/.out" 2>&1; }
@@ -261,8 +262,8 @@ t_leak_grep() {
 # Interactive runs: answers come from a file read line by line (CLAUDE_KIT_TTY), prompts go to a log.
 ia() { printf '%b' "$1" >"$HOME/.pre-ans"; : >"$HOME/.pre-tty"; CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install; }
 
-# Menu input, one line per round: numbers toggle a row, Enter confirms. Rows 1-12 are the optional
-# modules in install order (1 enforcers, 3 pnpm, 5 memory); missing dependencies follow from 13.
+# Menu input, one line per round: numbers toggle a row, Enter confirms. Rows 1-14 are the optional
+# modules in install order (1 enforcers, 3 pnpm, 5 memory); missing dependencies follow from 14.
 t_confirm_apply() {
   ia '\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
   check '[ -L "$HOME/.claude/hooks/statusline.sh" ] && [ -L "$HOME/.claude/hooks/git-guard.sh" ]' "defaults installed: core + enforcers"
@@ -318,20 +319,20 @@ t_confirm_without_locked() {
 
 # Fake toolchain on a minimal PATH so the host's brew/ollama/node never leak into a test.
 fake() { printf '#!/bin/sh\n%s\n' "$2" >"$HOME/bin/$1"; chmod +x "$HOME/bin/$1"; }
-sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; ln -sf "$HOME/shim/bw" "$HOME/bin/bw"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
+sandbox() { mkdir -p "$HOME/bin"; ln -sf "$(command -v jq)" "$HOME/bin/jq"; ln -sf "$HOME/shim/bw" "$HOME/bin/bw"; ln -sf "$HOME/shim/gh" "$HOME/bin/gh"; OLDP=$PATH; PATH="$HOME/bin:/usr/bin:/bin"; }
 fake_brew() { fake brew 'echo "$@" >>"$HOME/brew.log"; if [ "$1" = install ]; then printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/$2"; chmod +x "$HOME/bin/$2"; fi'; }
 
 t_dep_row_installs() {
   sandbox; fake_brew
   ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
-  check 'grep -q "\[\*\] 14\. ollama.*brew install ollama" "$HOME/.pre-tty"' "missing dependency has its own checked row"
+  check 'grep -q "\[\*\] 15\. ollama.*brew install ollama" "$HOME/.pre-tty"' "missing dependency has its own checked row"
   check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "dependency installed, module installed"
   PATH=$OLDP
 }
 
 t_dep_row_unchecked() {
   sandbox; fake_brew
-  ia '5\n14\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
+  ia '5\n15\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
   check '[ ! -e "$HOME/brew.log" ] && [ ! -e "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "unchecked dependency: no brew, module skipped"
   check 'grep -q "memory (needs ollama)" "$HOME/.out"' "says why"
   PATH=$OLDP
@@ -341,7 +342,7 @@ t_homebrew_itself_installed() {
   sandbox; fake_brew; mv "$HOME/bin/brew" "$HOME/brew.later"
   export CLAUDE_KIT_BREW_INSTALL='mv "$HOME/brew.later" "$HOME/bin/brew"'
   ia '5\n\ny\n'; check '[ $? = 0 ]' "exit 0: $(tail -3 "$HOME/.out")"
-  check 'grep -q "\[\*\] 14\. Homebrew" "$HOME/.pre-tty"' "Homebrew has its own row"
+  check 'grep -q "\[\*\] 15\. Homebrew" "$HOME/.pre-tty"' "Homebrew has its own row"
   check 'grep -qx "install ollama" "$HOME/brew.log" && [ -L "$HOME/.claude/hooks/prompt-memory-inject.sh" ]' "brew, then the tool, then the module"
   export CLAUDE_KIT_BREW_INSTALL=false; PATH=$OLDP
 }
@@ -407,7 +408,7 @@ t_cancel_and_dry_run_never_call_cli() {
 
 t_unticked_homebrew_unticks_tools() {
   sandbox
-  ia '5\n14\n\ny\n'; check 'awk "/\[ \] 15\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
+  ia '5\n15\n\ny\n'; check 'awk "/\[ \] 16\. ollama/{f=1} END{exit !f}" "$HOME/.pre-tty"' "tool rows follow the Homebrew row"
   PATH=$OLDP
 }
 
@@ -678,7 +679,7 @@ t_secrets_dep_row() {
 case "$2" in
   bitwarden-cli) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/bw"; chmod +x "$HOME/bin/bw" ;;
 esac'
-  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 14\. bw.*brew install bitwarden-cli" "$HOME/.pre-tty" && ! grep -q "15\. " "$HOME/.pre-tty"' "the CLI has one checked row and nothing else is needed: $(tail -3 "$HOME/.out")"
+  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 15\. bw.*brew install bitwarden-cli" "$HOME/.pre-tty" && ! grep -q "16\. " "$HOME/.pre-tty"' "the CLI has one checked row and nothing else is needed: $(tail -3 "$HOME/.out")"
   check 'grep -qx "install bitwarden-cli" "$HOME/brew.log" && [ -L "$HOME/.local/bin/with-secret" ]' "installed, helper linked"
   : >"$HOME/brew.log"; ia '\n'; check '[ $? = 0 ] && [ ! -s "$HOME/brew.log" ] && grep -q "Nothing to change" "$HOME/.out"' "second run installs nothing"
   PATH=$OLDP
@@ -846,6 +847,67 @@ t_manual_docker_app_counts() {
   PATH=$OLDP
 }
 
+ghsetup() { bash "$KIT/modules/github/setup.sh" "$@" >"$HOME/.out" 2>&1; }
+
+t_git_identity() { # install.sh asks (POST steps are off in tests, so setup.sh is run by hand below)
+  rm -f "$HOME/.gitconfig"
+  ia '\nAda Lovelace\nnot an email\nada@example.com\ny\n'
+  check '[ $? = 0 ] && grep -q "Git identity: Ada Lovelace <ada@example.com>" "$HOME/.pre-tty"' "asked for name and email: $(tail -3 "$HOME/.out")"
+  check '[ "$(grep -o "GitHub email" "$HOME/.pre-tty" | wc -l | tr -d " ")" = 2 ]' "an address without @ is asked for again"
+  printf '[user]\n\tname = Ada\n\temail = ada@example.com\n' >"$HOME/.gitconfig"
+  ia '\n'; check '! grep -q "GitHub name" "$HOME/.pre-tty"' "already set: not asked again"
+  printf '[user]\n\tname = Ada\n\temail = me@localhost\n' >"$HOME/.gitconfig"
+  ia '\n'; check '! grep -q "GitHub email" "$HOME/.pre-tty" && grep -q "email = me@localhost" "$HOME/.gitconfig"' "an address already in git config is kept even without a dot"
+  printf '[include]\n\tpath = %s/.gitid\n' "$HOME" >"$HOME/.gitconfig"; printf '[user]\n\tname = Ada\n\temail = ada@example.com\n' >"$HOME/.gitid"
+  ia '\n'; check '! grep -q "GitHub name" "$HOME/.pre-tty"' "an identity kept in an included file counts as set"
+  rm -f "$HOME/.gitconfig" "$HOME/.gitid"; ia '\nAda\nada@example.com\nn\n'; check 'grep -q "Git identity: Ada" "$HOME/.pre-tty"' "decline at the plan: asked first, nothing applied"
+  rm -f "$HOME/.gitconfig"; ia '\nAda\n'; check 'grep -q "Input ended" "$HOME/.pre-tty"' "answers run out at the prompt: cancelled"
+  install --yes; check '[ $? = 0 ] && grep -q "name/email not set" "$HOME/.out"' "no terminal and no flags: installs, says what is missing"
+}
+
+t_github_setup() {
+  rm -f "$HOME/.gitconfig"
+  CLAUDE_KIT_GIT_NAME="Grace Hopper" CLAUDE_KIT_GIT_EMAIL=grace@example.com ghsetup --check; check '[ $? != 0 ]' "check: identity still to set"
+  CLAUDE_KIT_GIT_NAME="Grace Hopper" CLAUDE_KIT_GIT_EMAIL=grace@example.com ghsetup
+  check '[ $? = 0 ] && grep -q "name = Grace Hopper" "$HOME/.gitconfig" && grep -q "email = grace@example.com" "$HOME/.gitconfig"' "sets both: $(tail -3 "$HOME/.out")"
+  CLAUDE_KIT_GIT_NAME="Grace Hopper" CLAUDE_KIT_GIT_EMAIL=grace@example.com ghsetup --check; check '[ $? = 0 ]' "check: done"
+  ghsetup --check; check '[ $? = 0 ]' "nothing asked for: nothing to do"
+  rm -f "$HOME/.gitconfig"; ghsetup; check '[ $? = 0 ] && [ ! -e "$HOME/.gitconfig" ]' "empty values never write"
+}
+
+t_git_flags_skip_prompt() {
+  rm -f "$HOME/.gitconfig"
+  rm -rf "$HOME/.claude"; : >"$HOME/.pre-tty"; printf '\ny\n' >"$HOME/.pre-ans"
+  CLAUDE_KIT_TTY="$HOME/.pre-ans" CLAUDE_KIT_TTY_OUT="$HOME/.pre-tty" install --git-name "Grace Hopper" --git-email grace@example.com
+  check '[ $? = 0 ] && ! grep -q "GitHub name" "$HOME/.pre-tty" && grep -q "Git identity: Grace Hopper" "$HOME/.pre-tty"' "flags answer the prompts: $(tail -3 "$HOME/.out")"
+}
+
+t_git_identity_reaches_config() { # POST steps on: the typed identity really lands in git config
+  rm -f "$HOME/.gitconfig"
+  CLAUDE_KIT_SKIP_CLI='' ia '\nAda Lovelace\nada@example.com\ny\n'
+  check '[ $? = 0 ] && grep -q "name = Ada Lovelace" "$HOME/.gitconfig" && grep -q "email = ada@example.com" "$HOME/.gitconfig"' "set by the install: $(tail -3 "$HOME/.out")"
+  rm -f "$HOME/.gitconfig"; rm -rf "$HOME/.claude"; CLAUDE_KIT_SKIP_CLI='' install --yes --git-name "Grace Hopper" --git-email grace@example.com
+  check '[ $? = 0 ] && grep -q "name = Grace Hopper" "$HOME/.gitconfig"' "flags with --yes: $(tail -3 "$HOME/.out")"
+  rm -f "$HOME/.gitconfig"; rm -rf "$HOME/.claude"; install --yes --git-email nope
+  check '[ $? != 0 ] && grep -q "not an email address" "$HOME/.out"' "an invalid --git-email is refused"
+}
+
+t_unticked_gh_asks_nothing() {
+  sandbox; rm "$HOME/bin/gh"; fake_brew; rm -f "$HOME/.gitconfig"
+  ia '15\n\ny\n'; check '[ $? = 0 ] && ! grep -q "GitHub name" "$HOME/.pre-tty" && [ ! -e "$HOME/brew.log" ]' "gh unticked: no identity question, nothing installed: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
+}
+
+t_gh_missing_is_a_dep_row() {
+  sandbox; rm "$HOME/bin/gh"
+  fake brew 'echo "$@" >>"$HOME/brew.log"
+case "$2" in
+  gh) printf "#!/bin/sh\nexit 0\n" >"$HOME/bin/gh"; chmod +x "$HOME/bin/gh" ;;
+esac'
+  ia '\ny\n'; check '[ $? = 0 ] && grep -q "\[\*\] 15\. gh.*brew install gh" "$HOME/.pre-tty" && grep -qx "install gh" "$HOME/brew.log"' "gh has a checked row and is installed: $(tail -3 "$HOME/.out")"
+  PATH=$OLDP
+}
+
 t_memory_setup() {
   sandbox; fake_ollama
   memsetup --check; check '[ $? != 0 ]' "check: models missing"
@@ -864,7 +926,7 @@ for t in fresh_install existing_preserved rerun_idempotent dry_run uninstall_exi
   dep_row_installs dep_row_unchecked homebrew_itself_installed docker_installs_desktop_app jq_installed_from_menu installed_module_survives_missing_dep mcp_modules_add_once cancel_and_dry_run_never_call_cli unticked_homebrew_unticks_tools wanted_module_can_be_unticked invalid_settings_installs_nothing new_homebrew_added_to_profile \
   cli_error_shown setup_step_failure_not_fatal memory_setup old_semble_entry_updated wigolo_setup \
   firecrawl_setup compose_is_local_only uninstall_stops_stack manual_docker_app_counts first_launch_hangs_are_bounded blocking_open_does_not_hang_install \
-  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers with_secret secrets_hook secrets_dep_row secrets_default with_bws_secret bws_hook bws_setup arrow_menu_defaults arrow_menu_toggles arrow_menu_fixed_and_cancel arrow_menu_fits_width declined_default_not_forced_on_rerun arrow_menu_scrolls_in_a_short_terminal arrow_menu_application_mode_arrows images_all_pinned; do
+  uninstall_keeps_record_when_stack_cannot_stop firecrawl_edges docker_on_path_without_credential_helper npm_wrappers git_identity github_setup git_flags_skip_prompt git_identity_reaches_config unticked_gh_asks_nothing gh_missing_is_a_dep_row with_secret secrets_hook secrets_dep_row secrets_default with_bws_secret bws_hook bws_setup arrow_menu_defaults arrow_menu_toggles arrow_menu_fixed_and_cancel arrow_menu_fits_width declined_default_not_forced_on_rerun arrow_menu_scrolls_in_a_short_terminal arrow_menu_application_mode_arrows images_all_pinned; do
   run "$t"
 done
 printf 'pass=%s fail=%s' "$PASS" "$FAIL"; [ "$FAIL" = 0 ] && echo || printf "%b\n" "$FAILED"
