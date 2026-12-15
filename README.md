@@ -18,6 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | `--without a,b` | Leave modules out, e.g. `--without enforcers` |
 | `--yes` | No menu or prompts; missing tools are reported, not installed |
 | `--dry-run` | Print every change, write nothing |
+| `--git-name N` `--git-email E` | Git identity for the github module, so nothing is asked |
 
 ## Modules
 
@@ -37,6 +38,7 @@ curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh
 | dotfiles-autocommit | off | Auto-commits edits under `~/.claude` if it is a git repo (uses your git identity) | git |
 | secrets | on | Installs the Bitwarden CLI (`bw`) and `with-secret VAR=bw://<item>[#field] -- <command>`: the secret reaches that one command's environment only, never in arguments or files. One-time setup: `bw login`, then in the terminal you start claude from, `export BW_SESSION=$(bw unlock --raw)`. With the enforcers module the hook also blocks raw `bw get` / `list` / `export` / `unlock`. A guard rail, not a sandbox: `BW_SESSION` in Claude's environment opens the whole vault (the hook blocks commands that mention it, but a script Claude writes could read it), Bitwarden does not mask a command that prints its environment, a long-running command's environment can be read with `ps eww`, and Claude can still edit the rules | bitwarden-cli |
 | bws | off | Bitwarden Secrets Manager: downloads the pinned `bws` release into `~/.local/bin` (sha256 checked; Homebrew has no formula) and adds `with-bws-secret VAR=<secret-id> -- <command>`. Needs a machine-account token: `export BWS_ACCESS_TOKEN=...` in the terminal you start claude from, which also lets anything in that environment read every secret that account can see. The hook blocks raw `bws secret` / `run` / `project` and any mention of a `BWS_` variable (so the agent cannot point the helper at another server). Not masked if printed; a guard rail, not a sandbox | jq |
+| github | on | Installs the GitHub CLI (`gh`) and sets your global git `user.name` and `user.email`. The installer asks for them up front, only for what git does not have yet (or pass `--git-name` and `--git-email`). It does not sign you in: run `gh auth login` afterwards. Uninstall leaves your git config alone. |
 
 Missing tools: each gets its own row in the checklist. Untick one (or use `--yes`, which never installs software) and the modules needing it are skipped, with the reason.
 

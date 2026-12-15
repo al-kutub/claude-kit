@@ -2,7 +2,7 @@
 # claude-kit installer.
 #   curl -fsSL https://raw.githubusercontent.com/al-kutub/claude-kit/main/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --modules rtk,memory --yes
-# Flags: --modules a,b (added to core+enforcers)  --without a,b  --yes  --dry-run  -h
+# Flags: --modules a,b (added to core+enforcers)  --without a,b  --git-name N  --git-email E  --yes  --dry-run  -h
 set -Eeu
 
 REPO_URL="${CLAUDE_KIT_REPO:-https://github.com/al-kutub/claude-kit.git}"
@@ -34,8 +34,8 @@ KIT=$(cd "$(dirname "$SRC")" && pwd)
 # shellcheck source=lib/common.sh
 . "$KIT/lib/common.sh"
 
-ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit secrets bws"
-WANT="" WITHOUT="" YES=0 DRY=0
+ORDER="core enforcers rtk pnpm dotnet memory semble wigolo firecrawl-local chrome-devtools plugins-extra dotfiles-autocommit secrets bws github"
+WANT="" WITHOUT="" YES=0 DRY=0 GIT_NAME="" GIT_EMAIL=""
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; printf '\nModules:\n'; for m in $ORDER; do printf '  %-20s %s\n' "$m" "$(conf "$m" ABOUT)"; done; }
 # shellcheck disable=SC1090
 conf() { ( . "$KIT/modules/$1/module.conf"; eval "printf '%s' \"\${$2:-}\"" ); }
@@ -45,6 +45,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --modules) WANT=$(printf '%s' "${2:?--modules needs a list}" | tr ',' ' '); shift 2 ;;
     --without) WITHOUT=$(printf '%s' "${2:?--without needs a list}" | tr ',' ' '); shift 2 ;;
+    --git-name) GIT_NAME=${2:?--git-name needs a value}; shift 2 ;;
+    --git-email) GIT_EMAIL=${2:?--git-email needs a value}; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -264,6 +266,33 @@ for m in $CHOSEN; do
   elif in_list "$m" "$PREV"; then MODS="$MODS $m"; warn "$m is installed but $x is missing: brew install $(for b in $x; do formula "$m" "$b"; printf ' '; done)"
   else SKIPPED="$SKIPPED  $m (needs $x)\n"; fi
 done
+# ---- git identity (github module): asked before anything is written, only for what is not set yet ----
+# Only runs when the module will really install (gh present or being installed): no point asking otherwise.
+ok_email() { case "$1" in *[[:space:]]*) return 1 ;; ?*@?*.?*) return 0 ;; esac; return 1; }
+if in_list github "$MODS"; then
+  CFG_EMAIL=0
+  [ -n "$GIT_NAME" ] || GIT_NAME=$(git config --global --includes user.name 2>/dev/null || true)
+  [ -n "$GIT_EMAIL" ] || { GIT_EMAIL=$(git config --global --includes user.email 2>/dev/null || true); [ -n "$GIT_EMAIL" ] && CFG_EMAIL=1; }
+  if [ $INTERACTIVE = 1 ] && [ $DRY = 0 ]; then
+    while [ -z "$GIT_NAME" ]; do
+      tty_read "Your GitHub name (for git commits): " || { say "Input ended. Cancelled, nothing changed."; exit 0; }
+      GIT_NAME=$REPLY
+    done
+    # An address already in git config is kept as it is; only typed or flagged ones are checked.
+    while [ "$CFG_EMAIL" = 0 ] && ! ok_email "$GIT_EMAIL"; do
+      tty_read "Your GitHub email (for git commits): " || { say "Input ended. Cancelled, nothing changed."; exit 0; }
+      GIT_EMAIL=$REPLY
+    done
+    say "Git identity: $GIT_NAME <$GIT_EMAIL>"
+  else
+    [ -z "$GIT_EMAIL" ] || [ "$CFG_EMAIL" = 1 ] || ok_email "$GIT_EMAIL" || die "--git-email '$GIT_EMAIL' is not an email address"
+    { [ -z "$GIT_NAME" ] || [ -z "$GIT_EMAIL" ]; } && warn "git name/email not set: pass --git-name and --git-email, or run git config --global user.name/user.email"
+  fi
+  export CLAUDE_KIT_GIT_NAME="$GIT_NAME" CLAUDE_KIT_GIT_EMAIL="$GIT_EMAIL"
+elif [ -n "$GIT_NAME$GIT_EMAIL" ] && ! in_list github "$PREV"; then
+  warn "--git-name/--git-email ignored: the github module is not being installed (gh missing or module off)"
+fi
+
 command -v jq >/dev/null || die "jq is required. Install Homebrew (https://brew.sh) then: brew install jq"
 in_list core "$MODS" || die "core needs: $(missing_for core)"
 check_settings
